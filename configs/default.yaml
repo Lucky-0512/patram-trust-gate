@@ -1,0 +1,46 @@
+# Patram Trust Gate — Track 3: Zero Silent Errors
+# Configuration for Supreme Court / High Court Orders + DocVQA public benchmark
+
+model:
+  id: "bharatgenai/Patram1.5-7B"
+  trust_remote_code: true
+  max_new_tokens: 512
+  do_sample: false
+  # auto: 4bit on <=18GB T4, fp16 on Turing dual-GPU if requested, bf16 on >=22GB Ampere+
+  precision: "auto"
+  # Optional max image dimension to keep T4 KV cache safe while preserving legibility
+  max_image_side: 1600
+  crop_upscale_factor: 2.0
+
+cv_rescue:
+  blur_laplacian_threshold: 120.0
+  skew_angle_threshold: 1.2
+  contrast_std_threshold: 15.0
+  stamp_saturation_min: 70
+  stamp_area_ratio_trigger: 0.008
+
+court_fields:
+  - "case_title"
+  - "petitioner"
+  - "respondent"
+  - "decision_date"
+  - "cnr_or_case_no"
+  - "disposal_nature"
+  - "bench_judges"
+
+# Confidence / Gate policy thresholds (re-calibrated on validation split by run_eval.py)
+gate:
+  accept_min_logprob: -0.22
+  review_min_logprob: -0.55
+  abstain_blur_threshold: 12.0
+  require_consensus_for_accept: true
+  require_rules_for_accept: true
+  block_on_injection_flag: true
+
+paths:
+  data_dir: "data"
+  court_raw_dir: "data/court_orders"
+  court_stress_dir: "data/court_stress"
+  docvqa_dir: "data/docvqa"
+  cache_dir: "outputs/cache"
+  results_dir: "outputs/results"

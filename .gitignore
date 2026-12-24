@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.env
+
+# Large downloaded datasets & local smoke artifacts
+data/
+outputs/cache/
+outputs/smoke_*/
+*.pdf
+*.png
+!outputs/results/*.png
+
+# IDE / OS
+.vscode/
+.DS_Store
+Thumbs.db
