@@ -152,6 +152,7 @@ def build_app(backend: str = "mock", config_path: str = "configs/default.yaml") 
         question: str,
         use_cv: bool,
         use_consensus: bool,
+        use_evidence: bool,
         use_inj: bool,
         accept_lp: float,
     ) -> Tuple[Image.Image | None, Image.Image | None, str, pd.DataFrame]:
@@ -175,6 +176,7 @@ def build_app(backend: str = "mock", config_path: str = "configs/default.yaml") 
             question.strip(),
             pcfg=pcfg,
             run_injection_audit=use_inj,
+            verify_evidence=use_evidence,
         )
 
         if dec.injection_flagged:
@@ -320,8 +322,9 @@ def build_app(backend: str = "mock", config_path: str = "configs/default.yaml") 
                             label="Question",
                             placeholder="e.g., What is the total amount? / What is the reference date?",
                         )
-                        qa_cv = gr.Checkbox(label="Stage 1: CV Pre-Read Rescue", value=True)
-                        qa_cons = gr.Checkbox(label="Stage 2A: Dual-Prompt Consensus", value=True)
+                        qa_cv = gr.Checkbox(label="Stage 1: CV Pre-Read Rescue (dual-view safe)", value=True)
+                        qa_cons = gr.Checkbox(label="Stage 2A: Dual-Prompt Consensus (stateless)", value=True)
+                        qa_ev = gr.Checkbox(label="Stage 2B: Verbatim Evidence-Span + Indic-Risk Gate", value=True)
                         qa_inj = gr.Checkbox(label="Security: Prompt-Injection Audit", value=True)
                         qa_lp = gr.Slider(
                             minimum=-0.80,
@@ -346,7 +349,7 @@ def build_app(backend: str = "mock", config_path: str = "configs/default.yaml") 
 
                 qa_btn.click(
                     fn=analyze_general_qa,
-                    inputs=[qa_doc, qa_question, qa_cv, qa_cons, qa_inj, qa_lp],
+                    inputs=[qa_doc, qa_question, qa_cv, qa_cons, qa_ev, qa_inj, qa_lp],
                     outputs=[qa_orig, qa_rescued, qa_banner, qa_table],
                 )
 

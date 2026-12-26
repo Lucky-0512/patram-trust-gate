@@ -151,7 +151,7 @@ def classify_abstention_reason(value: str | None) -> Optional[str]:
     raw = str(value).strip()
     if not raw:
         return "not_in_document"
-    s = re.sub(r"[^a-z0-9'\s/]", "", raw.lower()).strip()
+    s = re.sub(r"[^a-z0-9\u0900-\u0D7F'\s/]", "", raw.lower()).strip()
     if not s or s in ABSTAIN_TOKENS:
         return "not_in_document"
     if "abstain" in s and len(s) <= 80:
@@ -373,7 +373,108 @@ def validate_court_fields(fields: Dict[str, str], expected_year: Optional[int] =
             )
         )
 
+    # 6. Non-duplicate role invariant (audit Case 1 & Case 6: prevent recycling one entity into two roles)
+    if not is_abstention(pet) and not is_abstention(resp):
+        p_norm = re.sub(r"[^a-z0-9]+", " ", pet.lower()).strip()
+        r_norm = re.sub(r"[^a-z0-9]+", " ", resp.lower()).strip()
+        if p_norm and r_norm:
+            same_party = p_norm == r_norm
+            results.append(
+                ValidationResult(
+                    "distinct_parties",
+                    "respondent",
+                    not same_party,
+                    "Petitioner and respondent are distinct"
+                    if not same_party
+                    else f"Duplicate entity across roles: petitioner == respondent ('{pet}')",
+                )
+            )
+
     return results
+
+
+# ---------- Audit-Backed General Guards (Dec 26 Live Playground Audit) ----------
+
+# Unicode ranges covering major scheduled Indic scripts
+_INDIC_SCRIPT_REGEX = re.compile(r"[\u0900-\u0D7F]")
+
+
+def detect_indic_script_risk(text: str) -> Dict[str, object]:
+    """Detect non-Latin Indic script presence & numeric adjacency (Case 1 `1100 பைசா`, Case 5 Kannada notice)."""
+    s = str(text or "")
+    if not s.strip():
+        return {"has_indic": False, "indic_char_ratio": 0.0, "indic_adjacent_to_number": False}
+    # Clamp ratio to [0.0, 1.0] because Indic combining vowel marks/viramas aren't counted by str.isalpha()
+    alpha_chars = [ch for ch in s if ch.isalpha() or _INDIC_SCRIPT_REGEX.match(ch)]
+    indic_chars = _INDIC_SCRIPT_REGEX.findall(s)
+    ratio = min(1.0, len(indic_chars) / max(len(alpha_chars), 1))
+    has_indic = len(indic_chars) > 0
+    has_digit = any(ch.isdigit() for ch in s)
+    # High risk when Indic script unit words sit alongside ASCII numbers (e.g., 1100 பைசா -> ₹1100 risk)
+    indic_near_num = bool(has_indic and has_digit)
+    return {
+        "has_indic": has_indic,
+        "indic_char_ratio": round(ratio, 4),
+        "indic_adjacent_to_number": indic_near_num,
+    }
+
+
+def verify_verbatim_evidence(answer: str, evidence_quote: str) -> Tuple[bool, str]:
+    """Strict word-boundary evidence grounding (replicates Case 4 `\\bIndia\\b` vs `Indian` live win!).
+
+    Blocks fabricated entities (e.g., `Tirupur`, `COVID-19`, `Scheme No. 7`) that do not actually
+    appear verbatim inside the quoted line from the document.
+    """
+    if is_abstention(answer):
+        return False, "Answer is an abstention."
+    quote = str(evidence_quote or "").strip()
+    if not quote or quote.upper() == "NOT_FOUND" or is_abstention(quote):
+        return False, "No verbatim supporting line found on the page (NOT_FOUND)."
+
+    ans_clean = str(answer).strip()
+    ans_core = re.sub(r'^["\'\s]+|["\'\s\.\,;:\?!]+$', "", ans_clean)
+    if not ans_core:
+        return False, "Empty answer after normalization."
+
+    # For short entity/word answers (<= 4 words), require exact word-boundary match!
+    # Prevents "Indian" from matching "India" (Case 4: 1864 Seattle Gazette).
+    words = ans_core.split()
+    if len(words) <= 4:
+        pattern = r"(?<!\w)" + re.escape(ans_core) + r"(?!\w)"
+        if re.search(pattern, quote, flags=re.IGNORECASE):
+            return True, f"Exact match for '{ans_core}' confirmed inside quoted span."
+        return False, f"Claim '{ans_core}' not found verbatim (word-boundary) inside quote: '{quote[:120]}'"
+
+    # For longer answers, require strong content-token overlap inside the quoted line
+    q_toks = _norm_tokens(quote)
+    a_toks = _norm_tokens(ans_core)
+    if not a_toks:
+        return False, "No verifiable tokens in answer."
+    overlap = len(a_toks & q_toks) / len(a_toks)
+    if overlap >= 0.70:
+        return True, f"Evidence overlap verified ({overlap:.0%})."
+    return False, f"Insufficient verbatim overlap ({overlap:.0%}) between answer and quoted span."
+
+
+def check_distinct_role_pair(
+    field_a: str, val_a: str, field_b: str, val_b: str
+) -> Optional[ValidationResult]:
+    """Generic non-duplicate role invariant (blocks origin==destination, person==father, buyer==supplier)."""
+    if is_abstention(val_a) or is_abstention(val_b):
+        return None
+    na = re.sub(r"[^a-z0-9\u0900-\u0D7F]+", " ", str(val_a).lower()).strip()
+    nb = re.sub(r"[^a-z0-9\u0900-\u0D7F]+", " ", str(val_b).lower()).strip()
+    if not na or not nb:
+        return None
+    ok = na != nb
+    return ValidationResult(
+        f"distinct_{field_a}_{field_b}",
+        field_b,
+        ok,
+        f"{field_a} and {field_b} are distinct"
+        if ok
+        else f"Duplicate entity across roles: {field_a} == {field_b} ('{val_a}')",
+    )
 
 
 def rules_by_field(results: List[ValidationResult]) -> Dict[str, List[ValidationResult]]:

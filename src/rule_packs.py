@@ -134,6 +134,20 @@ def validate_gst_invoice_fields(fields: Dict[str, str]) -> List[ValidationResult
             )
         )
 
+    # Non-duplicate role invariant: supplier_gstin != buyer_gstin
+    if not is_abstention(sup_gstin) and not is_abstention(buy_gstin):
+        same = sup_gstin == buy_gstin
+        results.append(
+            ValidationResult(
+                "distinct_gstins",
+                "buyer_gstin",
+                not same,
+                "Supplier and buyer GSTINs are distinct"
+                if not same
+                else f"Duplicate GSTIN across roles: supplier == buyer ('{sup_gstin}')",
+            )
+        )
+
     return results
 
 

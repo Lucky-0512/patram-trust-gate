@@ -200,7 +200,12 @@ def eval_docvqa(
             img = Image.open(rec["image_path"]).convert("RGB")
             if backend == "mock" and isinstance(pipeline.runner, MockPatramRunner):
                 pipeline.runner.metadata_hint = {}
-            dec, passes, _ = pipeline.process_docvqa(img, rec["question"], pcfg=pcfg)
+            dec, passes, _ = pipeline.process_docvqa(
+                img,
+                rec["question"],
+                pcfg=pcfg,
+                verify_evidence=pcfg.use_gate,
+            )
             score = anls_score(dec.value, rec["answers"])
             flat.append(
                 {
@@ -257,7 +262,12 @@ def eval_funsd(
             question = f"What value corresponds to the form field '{q_label}'?"
             if backend == "mock" and isinstance(pipeline.runner, MockPatramRunner):
                 pipeline.runner.metadata_hint = {}
-            dec, passes, _ = pipeline.process_docvqa(img, question, pcfg=pcfg)
+            dec, passes, _ = pipeline.process_docvqa(
+                img,
+                question,
+                pcfg=pcfg,
+                verify_evidence=pcfg.use_gate,
+            )
             score = anls_score(dec.value, [target_ans])
             flat.append(
                 {

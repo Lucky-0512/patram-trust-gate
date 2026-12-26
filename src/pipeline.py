@@ -35,19 +35,24 @@ from .patram_runner import (
     DOCVQA_ALT_PROMPT_TEMPLATE,
     DOCVQA_NAIVE_PROMPT_TEMPLATE,
     DOCVQA_PROMPT_TEMPLATE,
+    EVIDENCE_VERIFY_PROMPT_TEMPLATE,
     FIELD_BBOX_PROMPT_TEMPLATE,
     INJECTION_AUDIT_PROMPT,
     SINGLE_FIELD_REREAD_TEMPLATE,
+    normalize_query_typos,
     parse_bbox,
     parse_json_fields,
     parse_numbered_qa,
 )
 from .pdf_utils import PdfScanReport, render_pdf_pages
 from .validators import (
+    ValidationResult,
+    detect_indic_script_risk,
     detect_prompt_injection,
     is_abstention,
     rules_by_field,
     validate_court_fields,
+    verify_verbatim_evidence,
 )
 
 # Fallback spatial bands used ONLY when OCR 3.0 dynamic bbox localization returns no valid box
@@ -322,6 +327,20 @@ class PatramTrustPipeline:
             traces[field] = trace
 
         final_rules = validate_court_fields(final_values) if pcfg.use_rules else []
+        # Audit-backed Indic-script numeric-unit guard (prevents 100x errors like 1100 பைசா -> ₹1100)
+        if pcfg.use_rules:
+            for fld, fval in final_values.items():
+                if not is_abstention(fval):
+                    irisk = detect_indic_script_risk(fval)
+                    if irisk["indic_adjacent_to_number"]:
+                        final_rules.append(
+                            ValidationResult(
+                                "indic_unit_guard",
+                                fld,
+                                False,
+                                "Indic script adjacent to numeric value; verify unit manually (e.g., paisa vs rupee).",
+                            )
+                        )
         final_rules_map = rules_by_field(final_rules)
 
         # Respect native abstention in Baseline B (when gate is disabled but abstention prompt is active)
@@ -515,10 +534,14 @@ class PatramTrustPipeline:
         question: str,
         pcfg: Optional[PipelineConfig] = None,
         run_injection_audit: bool = False,
+        verify_evidence: bool = False,
     ) -> Tuple[FieldDecision, int, Dict]:
         """Generalizable DocVQA runner proving the 3-stage pipeline works beyond court orders."""
         pcfg = pcfg or PipelineConfig()
         passes = 0
+
+        # Normalize minor user typos defensively (Case 1 `frm`/`loaction`)
+        clean_q, typo_fixes = normalize_query_typos(question)
 
         raw_rgb = image.convert("RGB")
         if pcfg.use_cv_rescue:
@@ -531,9 +554,9 @@ class PatramTrustPipeline:
         did_destructive_rescue = pcfg.use_cv_rescue and ("stamp_suppress" in cv_actions or "illumination_clahe" in cv_actions)
         pass1_img = raw_rgb if did_destructive_rescue else work_img
         p1_prompt = (
-            DOCVQA_PROMPT_TEMPLATE.format(question=question)
+            DOCVQA_PROMPT_TEMPLATE.format(question=clean_q)
             if pcfg.use_abstention_prompt
-            else DOCVQA_NAIVE_PROMPT_TEMPLATE.format(question=question)
+            else DOCVQA_NAIVE_PROMPT_TEMPLATE.format(question=clean_q)
         )
         p1_tag = "docvqa_p1" if pcfg.use_abstention_prompt else "docvqa_naive"
         r1 = self.runner.generate(
@@ -549,13 +572,15 @@ class PatramTrustPipeline:
         chosen_ans = a1
         chosen_lp = r1.mean_logprob
         trace = [f"cv:{','.join(cv_actions)}", f"p1:{'ABSTAIN' if is_abstention(a1) else 'read'}"]
+        if typo_fixes:
+            trace.append(f"typo_fix:{','.join(typo_fixes)}")
         if did_destructive_rescue:
             trace.append("dual_view:orig_vs_rescued")
 
         if pcfg.use_consensus:
             r2 = self.runner.generate(
                 work_img,
-                DOCVQA_ALT_PROMPT_TEMPLATE.format(question=question),
+                DOCVQA_ALT_PROMPT_TEMPLATE.format(question=clean_q),
                 max_new_tokens=96,
                 prompt_tag="docvqa_p2",
             )
@@ -569,6 +594,45 @@ class PatramTrustPipeline:
                 trace.append("recovered_by_p2")
             else:
                 chosen_lp = (r1.mean_logprob + r2.mean_logprob) / 2.0
+
+        # Audit-backed rules: verbatim evidence-span grounding + Indic-script numeric-unit risk
+        qa_rules: List[ValidationResult] = []
+        evidence_quote = ""
+        if verify_evidence and pcfg.use_gate and not is_abstention(chosen_ans):
+            ev_res = self.runner.generate(
+                raw_rgb,
+                EVIDENCE_VERIFY_PROMPT_TEMPLATE.format(candidate=chosen_ans, question=clean_q),
+                max_new_tokens=128,
+                prompt_tag="evidence_verify",
+            )
+            passes += 1
+            evidence_quote = ev_res.text.strip()
+            ev_ok, ev_msg = verify_verbatim_evidence(chosen_ans, evidence_quote)
+            qa_rules.append(ValidationResult("verbatim_evidence", "docvqa_answer", ev_ok, ev_msg))
+            trace.append(f"evidence:{'verified' if ev_ok else 'failed'}")
+
+        if pcfg.use_gate and not is_abstention(chosen_ans):
+            irisk = detect_indic_script_risk(f"{chosen_ans} {evidence_quote}")
+            if irisk["indic_adjacent_to_number"]:
+                qa_rules.append(
+                    ValidationResult(
+                        "indic_unit_guard",
+                        "docvqa_answer",
+                        False,
+                        "Indic script adjacent to numeric value; verify unit manually (e.g., paisa vs rupee).",
+                    )
+                )
+                trace.append("indic_risk:near_number")
+            elif float(irisk["indic_char_ratio"]) >= 0.35:
+                qa_rules.append(
+                    ValidationResult(
+                        "indic_density_guard",
+                        "docvqa_answer",
+                        False,
+                        f"High Indic script ratio ({irisk['indic_char_ratio']:.0%}) in evidence; manual check advised.",
+                    )
+                )
+                trace.append("indic_risk:high_density")
 
         inj_flagged = False
         if pcfg.use_injection_guard:
@@ -604,12 +668,12 @@ class PatramTrustPipeline:
                 value=chosen_ans,
                 mean_logprob=round(chosen_lp, 4),
                 consensus_score=agree,
-                field_rules=[],
+                field_rules=qa_rules,
                 injection_flagged=inj_flagged,
                 blur_score=qreport.blur_score,
                 recovery_trace=trace,
                 cfg=self.gate_cfg,
-                use_rules=False,
+                use_rules=bool(qa_rules),
                 use_consensus=pcfg.use_consensus,
                 use_injection_guard=pcfg.use_injection_guard,
             )
