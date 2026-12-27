@@ -341,14 +341,35 @@ class PatramHFRunner(BasePatramRunner):
             load_kwargs["device_map"] = "auto"
 
         if precision == "4bit":
+            # Keep vision_tower / embeddings / lm_head in float16 — Patram1.5 reads
+            # vision_tower.patch_embedding.weight.dtype directly, so quantizing it to uint8
+            # crashes LayerNorm with: "LayerNormKernelImpl not implemented for 'Byte'".
             load_kwargs["quantization_config"] = BitsAndBytesConfig(
                 load_in_4bit=True,
                 bnb_4bit_compute_dtype=torch.float16,
                 bnb_4bit_quant_type="nf4",
                 bnb_4bit_use_double_quant=True,
+                llm_int8_skip_modules=[
+                    "vision_tower",
+                    "image_projector",
+                    "vision_projector",
+                    "multi_modal_projector",
+                    "lm_head",
+                ],
             )
+            load_kwargs["torch_dtype"] = torch.float16
         elif precision == "8bit":
-            load_kwargs["quantization_config"] = BitsAndBytesConfig(load_in_8bit=True)
+            load_kwargs["quantization_config"] = BitsAndBytesConfig(
+                load_in_8bit=True,
+                llm_int8_skip_modules=[
+                    "vision_tower",
+                    "image_projector",
+                    "vision_projector",
+                    "multi_modal_projector",
+                    "lm_head",
+                ],
+            )
+            load_kwargs["torch_dtype"] = torch.float16
         elif precision == "fp16":
             load_kwargs["torch_dtype"] = torch.float16
         elif precision == "bf16":
