@@ -13,7 +13,7 @@ from dataclasses import dataclass, asdict
 from difflib import SequenceMatcher
 from typing import Dict, List, Optional
 
-from .validators import ValidationResult, is_abstention
+from .validators import ValidationResult, classify_abstention_reason, is_abstention
 
 
 STATUS_ACCEPT = "accept"
@@ -127,7 +127,22 @@ def decide_field_status(
             recovery_trace=recovery_trace + ["blocked:prompt_injection"],
         )
 
-    if is_abstention(value):
+    abs_kind = classify_abstention_reason(value)
+    if abs_kind == "source_unreadable_partial":
+        # Patram 1.5 native <illegible_partial> token -> route for human review rather than discarding!
+        return FieldDecision(
+            field=field,
+            value=value,
+            status=STATUS_REVIEW,
+            confidence_score=round(min(combined, 0.45), 4),
+            mean_logprob=mean_logprob,
+            consensus_score=consensus_score,
+            rules_passed=rules_ok,
+            injection_flagged=False,
+            reason="Patram 1.5 emitted native <illegible_partial> token; route to human review.",
+            recovery_trace=recovery_trace + ["gate:review_native_illegible_partial"],
+        )
+    if abs_kind is not None:
         return FieldDecision(
             field=field,
             value="ABSTAIN",
@@ -137,8 +152,8 @@ def decide_field_status(
             consensus_score=consensus_score,
             rules_passed=rules_ok,
             injection_flagged=False,
-            reason="Patram 1.5 abstained (missing, obscured, or illegible field).",
-            recovery_trace=recovery_trace + ["gate:abstain_missing_or_illegible"],
+            reason=f"Patram 1.5 abstained ({abs_kind}).",
+            recovery_trace=recovery_trace + [f"gate:abstain_{abs_kind}"],
         )
 
     if blur_score < abstain_blur_min:

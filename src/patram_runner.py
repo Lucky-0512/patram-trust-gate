@@ -311,8 +311,11 @@ class PatramHFRunner(BasePatramRunner):
         device_index: Optional[int] = None,
         cache: Optional[DiskGenerationCache] = None,
     ):
+        import os
         import torch
-        from transformers import AutoModel, AutoProcessor, BitsAndBytesConfig
+        from transformers import AutoModelForImageTextToText, AutoProcessor, BitsAndBytesConfig
+
+        hf_token = os.environ.get("HF_TOKEN") or None
 
         self.torch = torch
         self.model_id = model_id
@@ -330,7 +333,7 @@ class PatramHFRunner(BasePatramRunner):
                 precision = "bf16"
 
         self.precision = precision
-        load_kwargs = {"trust_remote_code": trust_remote_code}
+        load_kwargs = {"trust_remote_code": trust_remote_code, "token": hf_token}
 
         if device_index is not None:
             load_kwargs["device_map"] = {"": device_index}
@@ -353,7 +356,9 @@ class PatramHFRunner(BasePatramRunner):
         else:
             raise ValueError(f"Unsupported precision: {precision}")
 
-        self.processor = AutoProcessor.from_pretrained(model_id, trust_remote_code=trust_remote_code)
+        self.processor = AutoProcessor.from_pretrained(
+            model_id, trust_remote_code=trust_remote_code, token=hf_token
+        )
 
         # Support multiple Transformers auto-model entry points across versions
         model = None

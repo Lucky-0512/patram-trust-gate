@@ -151,7 +151,13 @@ def classify_abstention_reason(value: str | None) -> Optional[str]:
     raw = str(value).strip()
     if not raw:
         return "not_in_document"
-    s = re.sub(r"[^a-z0-9\u0900-\u0D7F'\s/]", "", raw.lower()).strip()
+    raw_low = raw.lower()
+    # Native Patram 1.5 trained uncertainty tokens (tokenizer_config.json IDs 100270-100273!)
+    if "<illegible_complete>" in raw_low:
+        return "source_unreadable_complete"
+    if "<illegible_partial>" in raw_low:
+        return "source_unreadable_partial"
+    s = re.sub(r"[^a-z0-9\u0900-\u0D7F'\s/]", "", raw_low).strip()
     if not s or s in ABSTAIN_TOKENS:
         return "not_in_document"
     if "abstain" in s and len(s) <= 80:
