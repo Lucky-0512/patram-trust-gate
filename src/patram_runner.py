@@ -397,11 +397,17 @@ class PatramHFRunner(BasePatramRunner):
                 ],
             }
         ]
-        text_prompt = self.processor.apply_chat_template(
-            messages, tokenize=False, add_generation_prompt=True
-        )
+        # Official bharatgenai/Patram1.5-7B chat-template & processor call (transformers==4.57.6)
+        if hasattr(self.processor, "tokenizer") and hasattr(self.processor.tokenizer, "apply_chat_template"):
+            text_prompt = self.processor.tokenizer.apply_chat_template(
+                messages, tokenize=False, add_generation_prompt=True
+            )
+        else:
+            text_prompt = self.processor.apply_chat_template(
+                messages, tokenize=False, add_generation_prompt=True
+            )
         inputs = self.processor(
-            text=[text_prompt], images=[img], padding=True, return_tensors="pt"
+            text=text_prompt, images=[img], return_tensors="pt"
         )
         # Move tensors safely to model input device
         target_device = next(self.model.parameters()).device
@@ -420,8 +426,15 @@ class PatramHFRunner(BasePatramRunner):
             )
 
         input_len = inputs["input_ids"].shape[1]
-        gen_ids = outputs.sequences[0][input_len:]
-        text = self.processor.decode(gen_ids, skip_special_tokens=True).strip()
+        gen_seq = outputs.sequences[:, input_len:]
+        gen_ids = gen_seq[0]
+        if hasattr(self.processor, "post_process_image_text_to_text"):
+            try:
+                text = self.processor.post_process_image_text_to_text(gen_seq)[0].strip()
+            except Exception:
+                text = self.processor.decode(gen_ids, skip_special_tokens=True).strip()
+        else:
+            text = self.processor.decode(gen_ids, skip_special_tokens=True).strip()
 
         # Compute exact chosen-token log-probabilities for confidence gating
         token_logprobs: List[float] = []
