@@ -1,0 +1,4 @@
+n_items,n_answerable,n_abstain_expected,raw_accuracy,coverage_accepted,sent_to_person_share,review_share,abstain_share,selective_accuracy,silent_error_count,silent_error_rate,accepted_error_upper95,errors_caught_by_rules_only,adversarial_or_blur_catch_rate,aurc,avg_passes_per_doc,stage,mean_anls
+47,47,0,0.2128,1.0,0.0,0.0,0.0,0.2128,37,0.7872,0.8801,0,1.0,0.7969,1.0,0a. Baseline A (Naive Raw),0.2128
+47,47,0,0.2128,0.8298,0.1702,0.0,0.1702,0.2564,29,0.617,0.8543,0,1.0,0.7733,1.0,0b. Baseline B (+Abstention Prompt),0.2128
+47,47,0,0.2128,0.7447,0.2553,0.2553,0.0,0.2857,25,0.5319,0.8367,0,1.0,0.6576,3.0,Full Gate (CV + Consensus + Gate),0.2128

@@ -10,9 +10,12 @@ venv/
 data/
 outputs/cache/
 outputs/smoke_*/
+outputs/results/stress/images/
+tmp_results_extract/
 *.pdf
 *.png
 !outputs/results/*.png
+!outputs/results/stress/*.png
 
 # IDE / OS
 .vscode/

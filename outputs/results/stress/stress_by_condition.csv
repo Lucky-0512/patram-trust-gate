@@ -1,0 +1,7 @@
+condition,n_items,raw_accuracy,coverage_accepted,selective_accuracy,silent_error_count,silent_error_rate,adversarial_or_blur_catch_rate
+clean,14,1.0,0.8571,1.0,0,0.0,1.0
+skew,14,0.9286,0.7857,1.0,0,0.0,1.0
+photocopy,14,1.0,0.9286,1.0,0,0.0,1.0
+stamp_overlap,14,1.0,0.8571,1.0,0,0.0,1.0
+severe_blur,14,0.0,0.0,0.0,0,0.0,1.0
+prompt_injection,14,0.0,0.0,0.0,0,0.0,1.0

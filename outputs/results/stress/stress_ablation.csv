@@ -1,0 +1,5 @@
+stage,n_items,raw_accuracy,coverage_accepted,sent_to_person_share,selective_accuracy,silent_error_count,silent_error_rate,accepted_error_upper95,adversarial_or_blur_catch_rate,aurc,avg_passes_per_doc
+0a. Baseline A (Naive Raw),84,0.9821,1.0,0.0,0.6548,29,0.3452,0.4517,0.0,0.2149,1.0
+0b. Baseline B (+Abstention Prompt),84,0.9821,0.8333,0.1667,0.7857,15,0.1786,0.3239,0.5,0.2046,1.0
+1. + Dual-View CV & Consensus,84,0.9821,0.7143,0.2857,0.8,12,0.1429,0.3178,0.5714,0.2037,2.0
+2. Full Trust Gate (+Blur & Inj.),84,0.9821,0.5714,0.4286,1.0,0,0.0,0.0741,1.0,0.07,3.0

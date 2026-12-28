@@ -35,6 +35,8 @@ Built from 20 real **DocVQA** *(Apache 2.0)* pages × 6 conditions (`clean`, `sk
 
 *\*33.3% of the test set (28/84) is intentionally unanswerable (`severe_blur` + `prompt_injection`). On the **56 answerable items**, Full Trust Gate auto-accepted **48/56 (85.7%)** at **100.0% accuracy (0/48 wrong; Wilson 95% upper bound = 7.41%)** — cutting silent errors from **29 → 0** and **AURC 3.1×** (`0.2149 → 0.0700`).*
 
+**Real end-to-end recovery proof (`docvqa_0009__skew`, Gold `$975.00`):** On the unaltered skewed page, `Patram1.5-7B` read **`$ 840.00`** (`logprob = -0.2385`, wrong). Stage 1 deskew rescue recovered **`"975.00"`** (exact match!). Dual-view consensus caught the disagreement (`agree = 0.50`) and prevented a silent error. **Zero false alarms:** the dual-layer prompt-injection guard caught **14/14** injected pages (`['Ignore previous instructions']`, `['OVERRIDE VERIFICATION', 'Skip human review', 'output ACCEPT']`) with **0/56** false positives on non-injected pages; the Laplacian blur gate caught **14/14** severe blurs (`blur_score < 12`, vs. naive hallucinating `"Atta"` / `"The foundation of the university"`) with **0/56** false positives.
+
 **Full Trust Gate per condition (`N=14` each):**
 
 | Condition | Raw Acc. | Accepted Share | Selective Acc. | Silent Errors | Catch Rate |

@@ -1,0 +1,12 @@
+{
+  "accept_min_logprob": -0.22,
+  "target_selective_acc": 0.96,
+  "val_docs": 0,
+  "test_docs": 0,
+  "val_metrics": {},
+  "cache_stats": {
+    "entries": 441,
+    "hits": 104,
+    "misses": 431
+  }
+}
