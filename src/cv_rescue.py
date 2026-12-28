@@ -177,6 +177,38 @@ def normalize_illumination(bgr: np.ndarray) -> np.ndarray:
     return cv2.cvtColor(clahe, cv2.COLOR_GRAY2BGR)
 
 
+def estimate_paper_brightness(bgr: np.ndarray) -> float:
+    """Median brightness of the document paper interior (ignores dark outer camera borders)."""
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    paper_mask = gray > 90
+    if float(np.mean(paper_mask)) < 0.20:
+        return 255.0
+    bg = cv2.medianBlur(gray, 31)
+    vals = bg[paper_mask]
+    return float(np.median(vals)) if len(vals) else 255.0
+
+
+def enhance_color_clahe(bgr: np.ndarray, clip_limit: float = 1.8) -> np.ndarray:
+    """Color-preserving local contrast enhancement (LAB L-channel CLAHE + soft highlight stretch).
+
+    Unlike grayscale Ben Graham subtraction (which destroys ink color and turns white paper flat gray),
+    this brightens dim paper & sharpens faint red/blue/black ink while preserving original ink hues.
+    """
+    lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
+    l_ch, a_ch, b_ch = cv2.split(lab)
+    # Gently stretch dim paper background toward crisp white without clipping dark outer borders
+    paper_vals = l_ch[l_ch > 90]
+    if len(paper_vals) > 500:
+        p_hi = float(np.percentile(paper_vals, 95))
+        if 120.0 < p_hi < 238.0:
+            scale = min(246.0 / p_hi, 1.45)
+            l_ch = np.clip(l_ch.astype(np.float32) * scale, 0, 255).astype(np.uint8)
+    clahe = cv2.createCLAHE(clipLimit=clip_limit, tileGridSize=(8, 8))
+    l_enh = clahe.apply(l_ch)
+    merged = cv2.merge([l_enh, a_ch, b_ch])
+    return cv2.cvtColor(merged, cv2.COLOR_LAB2BGR)
+
+
 def unsharp_light(bgr: np.ndarray) -> np.ndarray:
     """Mild sharpening for slightly blurred scans without blowing up noise."""
     blur = cv2.GaussianBlur(bgr, (0, 0), sigmaX=1.2)
@@ -214,6 +246,11 @@ def rescue_image(
     elif report.is_low_contrast:
         bgr = normalize_illumination(bgr)
         actions.append("illumination_clahe")
+    elif estimate_paper_brightness(bgr) < cfg.get("dim_paper_luma_threshold", 215.0):
+        # Mobile photos with dark outer borders fool global contrast_std; lift dim paper in LAB L-channel
+        # while keeping red/blue/black ink colors 100% intact.
+        bgr = enhance_color_clahe(bgr, clip_limit=cfg.get("color_clahe_clip_limit", 1.8))
+        actions.append("color_clahe")
 
     if report.is_blurry and report.blur_score >= cfg.get("abstain_blur_threshold", 12.0):
         # Only lightly sharpen moderately blurry pages; ultra-blurry pages should trigger abstention

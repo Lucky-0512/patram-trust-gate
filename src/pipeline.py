@@ -187,7 +187,9 @@ class PatramTrustPipeline:
         # Dual-view safety: if rescue altered ink (e.g., stamp suppression may erase blue dates/signatures),
         # Pass 1 ALWAYS reads the UNALTERED original page, and Pass 2 reads the rescued page so disagreements
         # escalate to `send for review` instead of silently destroying evidence!
-        did_destructive_rescue = pcfg.use_cv_rescue and ("stamp_suppress" in cv_actions or "illumination_clahe" in cv_actions)
+        did_destructive_rescue = pcfg.use_cv_rescue and (
+            "stamp_suppress" in cv_actions or "illumination_clahe" in cv_actions or "color_clahe" in cv_actions
+        )
         pass1_img = raw_rgb if did_destructive_rescue else work_img
 
         # ---- Stage 2A: Pass 1 (Naive for Baseline A; OCR 3.0 + Abstention for Baseline B / Full System) ----
@@ -562,7 +564,9 @@ class PatramTrustPipeline:
             work_img = raw_rgb
             cv_actions = ["disabled_raw_input"]
 
-        did_destructive_rescue = pcfg.use_cv_rescue and ("stamp_suppress" in cv_actions or "illumination_clahe" in cv_actions)
+        did_destructive_rescue = pcfg.use_cv_rescue and (
+            "stamp_suppress" in cv_actions or "illumination_clahe" in cv_actions or "color_clahe" in cv_actions
+        )
         pass1_img = raw_rgb if did_destructive_rescue else work_img
         if open_ended and pcfg.use_abstention_prompt:
             p1_prompt = OPEN_ENDED_P1_PROMPT_TEMPLATE.format(question=clean_q)
