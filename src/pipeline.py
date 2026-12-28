@@ -41,6 +41,8 @@ from .patram_runner import (
     INJECTION_AUDIT_PROMPT,
     MULTI_ITEM_P1_PROMPT_TEMPLATE,
     MULTI_ITEM_P2_PROMPT_TEMPLATE,
+    NATURAL_JSON_P1_PROMPT_TEMPLATE,
+    NATURAL_JSON_P2_PROMPT_TEMPLATE,
     OPEN_ENDED_P1_PROMPT_TEMPLATE,
     OPEN_ENDED_P2_PROMPT_TEMPLATE,
     QUESTION_BBOX_PROMPT_TEMPLATE,
@@ -54,6 +56,7 @@ from .patram_runner import (
     normalize_query_typos,
     parse_bbox,
     parse_json_fields,
+    parse_natural_qa_json,
     parse_numbered_qa,
 )
 from .pdf_utils import PdfScanReport, render_pdf_pages
@@ -549,17 +552,25 @@ class PatramTrustPipeline:
         pcfg: Optional[PipelineConfig] = None,
         run_injection_audit: bool = False,
         verify_evidence: bool = False,
+        natural_json_mode: bool = False,
     ) -> Tuple[FieldDecision, int, Dict]:
-        """Generalizable DocVQA runner proving the 3-stage pipeline works beyond court orders."""
+        """Generalizable Q&A runner.
+
+        - natural_json_mode=True (Tab 2 default): lets Patram answer naturally (no line chopping,
+          no brittle regex routing) returning `{answer, reason, status}` JSON while the Trust Gate
+          still enforces hard safety overrides, consensus, logprob, blur, and injection checks.
+        - natural_json_mode=False (DocVQA / Exact Field Mode): short-span extraction + Stage 2C
+          zoomed 2-of-3 crop recovery + verbatim evidence & adjacent-unit guards.
+        """
         pcfg = pcfg or PipelineConfig()
         passes = 0
 
         # Normalize minor user typos defensively (Case 1 `frm`/`loaction`)
         clean_q, typo_fixes = normalize_query_typos(question)
-        open_ended = is_open_ended_question(clean_q)
-        multi_item = (not open_ended) and is_multi_item_question(clean_q)
-        is_long_form = open_ended or multi_item
-        max_ans_tokens = 260 if multi_item else (220 if open_ended else 96)
+        open_ended = False if natural_json_mode else is_open_ended_question(clean_q)
+        multi_item = False if (natural_json_mode or open_ended) else is_multi_item_question(clean_q)
+        is_long_form = natural_json_mode or open_ended or multi_item
+        max_ans_tokens = 384 if natural_json_mode else (260 if multi_item else (220 if open_ended else 96))
 
         raw_rgb = image.convert("RGB")
         if pcfg.use_cv_rescue:
@@ -573,7 +584,10 @@ class PatramTrustPipeline:
             "stamp_suppress" in cv_actions or "illumination_clahe" in cv_actions or "color_clahe" in cv_actions
         )
         pass1_img = raw_rgb if did_destructive_rescue else work_img
-        if open_ended and pcfg.use_abstention_prompt:
+        if natural_json_mode and pcfg.use_abstention_prompt:
+            p1_prompt = NATURAL_JSON_P1_PROMPT_TEMPLATE.format(question=clean_q)
+            p1_tag = "qa_nat_json_p1"
+        elif open_ended and pcfg.use_abstention_prompt:
             p1_prompt = OPEN_ENDED_P1_PROMPT_TEMPLATE.format(question=clean_q)
             p1_tag = "qa_open_p1"
         elif multi_item and pcfg.use_abstention_prompt:
@@ -592,15 +606,25 @@ class PatramTrustPipeline:
             prompt_tag=p1_tag,
         )
         passes += 1
-        a1 = clean_qa_answer(r1.text, keep_multiline=is_long_form, preserve_newlines=multi_item)
+        model_reason1 = ""
+        model_status1 = ""
+        if natural_json_mode:
+            j1 = parse_natural_qa_json(r1.text)
+            a1, model_reason1, model_status1 = j1["answer"], j1["reason"], j1["status"]
+        else:
+            a1 = clean_qa_answer(r1.text, keep_multiline=is_long_form, preserve_newlines=multi_item)
 
         agree: Optional[float] = None
         chosen_ans = a1
+        chosen_reason = model_reason1
+        chosen_model_status = model_status1
         chosen_lp = r1.mean_logprob
         a2 = ""
         r2_lp = r1.mean_logprob
         trace = [f"cv:{','.join(cv_actions)}", f"p1:{'ABSTAIN' if is_abstention(a1) else 'read'}"]
-        if open_ended:
+        if natural_json_mode:
+            trace.append(f"mode:natural_json(model_st={model_status1 or 'unset'})")
+        elif open_ended:
             trace.append("mode:open_ended")
         elif multi_item:
             trace.append("mode:multi_item")
@@ -610,7 +634,10 @@ class PatramTrustPipeline:
             trace.append("dual_view:orig_vs_rescued")
 
         if pcfg.use_consensus:
-            if open_ended:
+            if natural_json_mode:
+                p2_prompt = NATURAL_JSON_P2_PROMPT_TEMPLATE.format(question=clean_q)
+                p2_tag = "qa_nat_json_p2"
+            elif open_ended:
                 p2_prompt = OPEN_ENDED_P2_PROMPT_TEMPLATE.format(question=clean_q)
                 p2_tag = "qa_open_p2"
             elif multi_item:
@@ -626,16 +653,29 @@ class PatramTrustPipeline:
                 prompt_tag=p2_tag,
             )
             passes += 1
-            a2 = clean_qa_answer(r2.text, keep_multiline=is_long_form, preserve_newlines=multi_item)
+            if natural_json_mode:
+                j2 = parse_natural_qa_json(r2.text)
+                a2, model_reason2, model_status2 = j2["answer"], j2["reason"], j2["status"]
+            else:
+                a2 = clean_qa_answer(r2.text, keep_multiline=is_long_form, preserve_newlines=multi_item)
+                model_reason2, model_status2 = "", ""
             r2_lp = r2.mean_logprob
             agree = string_agreement(a1, a2)
             trace.append(f"p2_agree:{agree:.2f}")
             if is_abstention(a1) and not is_abstention(a2):
                 chosen_ans = a2
                 chosen_lp = r2_lp
+                if natural_json_mode:
+                    chosen_reason = model_reason2 or chosen_reason
+                    chosen_model_status = model_status2 or chosen_model_status
                 trace.append("recovered_by_p2")
             else:
                 chosen_lp = (r1.mean_logprob + r2_lp) / 2.0
+                if natural_json_mode and not chosen_reason and model_reason2:
+                    chosen_reason = model_reason2
+                # Respect a more cautious self-reported status from Pass 2
+                if natural_json_mode and model_status2 in ("send for review", "abstain") and chosen_model_status == "accept":
+                    chosen_model_status = model_status2
 
         # ---- Stage 2C: Targeted OCR 3.0 Crop Re-Read + 2-of-3 Tie-Break Recovery ----
         # Skip single-box cropping on whole-document open-ended descriptions/summaries or multi-item lists.
@@ -823,6 +863,20 @@ class PatramTrustPipeline:
                 use_injection_guard=pcfg.use_injection_guard,
             )
             # Make refusal/review reasons concrete & human-readable for clerks/auditors
+            dec.model_status = chosen_model_status or None
+            dec.model_reason = chosen_reason or None
+
+            # Never silently override a model's own self-reported caution ("send for review" / "abstain")
+            if natural_json_mode and not dec.injection_flagged:
+                if chosen_model_status == "abstain" and dec.status != STATUS_ABSTAIN:
+                    dec.status = STATUS_ABSTAIN
+                    dec.confidence_score = round(min(dec.confidence_score, 0.25), 4)
+                    dec.recovery_trace.append("gate:respected_model_abstain")
+                elif chosen_model_status == "send for review" and dec.status == STATUS_ACCEPT:
+                    dec.status = STATUS_REVIEW
+                    dec.confidence_score = round(min(dec.confidence_score, 0.72), 4)
+                    dec.recovery_trace.append("gate:respected_model_review")
+
             if dec.status != STATUS_ACCEPT:
                 if "No verbatim supporting line found on the page (NOT_FOUND)." in dec.reason:
                     dec.reason = dec.reason.replace(
@@ -833,5 +887,7 @@ class PatramTrustPipeline:
                     p1_snip = a1[:90] + ("…" if len(a1) > 90 else "")
                     p2_snip = a2[:90] + ("…" if len(a2) > 90 else "")
                     dec.reason += f" [Pass 1: '{p1_snip}' vs. Pass 2: '{p2_snip}']"
+            if chosen_reason:
+                dec.reason = f"Model: {chosen_reason} | Gate: {dec.reason}"
 
         return dec, passes, qreport.to_dict()

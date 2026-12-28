@@ -34,6 +34,8 @@ class FieldDecision:
     reason: str
     recovery_trace: List[str]
     source_page: int = 1
+    model_status: Optional[str] = None
+    model_reason: Optional[str] = None
 
     def to_dict(self) -> Dict:
         return asdict(self)

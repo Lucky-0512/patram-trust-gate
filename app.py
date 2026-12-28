@@ -150,15 +150,16 @@ def build_app(backend: str = "mock", config_path: str = "configs/default.yaml") 
     def analyze_general_qa(
         doc_file,
         question: str,
+        use_exact_field: bool,
         use_cv: bool,
         use_consensus: bool,
         use_crop_reread: bool,
         use_evidence: bool,
         use_inj: bool,
         accept_lp: float,
-    ) -> Tuple[Image.Image | None, Image.Image | None, str, pd.DataFrame]:
+    ) -> Tuple[Image.Image | None, Image.Image | None, str, pd.DataFrame, Dict]:
         if doc_file is None or not question.strip():
-            return None, None, "Upload any document (PDF/image) and enter a question.", pd.DataFrame()
+            return None, None, "Upload any document (PDF/image) and enter a question.", pd.DataFrame(), {}
 
         raw_img = load_file_as_pil(doc_file)
         rescued_img, _, _ = rescue_image(raw_img, cfg=cfg.get("cv_rescue", {})) if use_cv else (raw_img, None, [])
@@ -179,6 +180,7 @@ def build_app(backend: str = "mock", config_path: str = "configs/default.yaml") 
             pcfg=pcfg,
             run_injection_audit=use_inj,
             verify_evidence=use_evidence,
+            natural_json_mode=not use_exact_field,
         )
 
         rec_tag = ""
@@ -192,7 +194,6 @@ def build_app(backend: str = "mock", config_path: str = "configs/default.yaml") 
         else:
             banner = (
                 f"**Verdict:** `{_status_badge(dec.status)}`  |  "
-                f"**Answer:** `{dec.value}`  |  "
                 f"**Trust Score:** `{dec.confidence_score:.2f}`  |  "
                 f"**Passes Used:** `{passes}`  |  "
                 f"Blur: `{qr['blur_score']}` · Skew: `{qr['skew_angle_deg']}°`"
@@ -213,7 +214,21 @@ def build_app(backend: str = "mock", config_path: str = "configs/default.yaml") 
                 }
             ]
         )
-        return raw_img, rescued_img, banner, df
+        json_out = {
+            "question": question.strip(),
+            "answer": dec.value,
+            "status": dec.status,
+            "reason": dec.reason,
+            "model_status": dec.model_status,
+            "model_reason": dec.model_reason,
+            "trust_score": dec.confidence_score,
+            "mean_logprob": dec.mean_logprob,
+            "consensus_score": dec.consensus_score,
+            "injection_flagged": dec.injection_flagged,
+            "passes_used": passes,
+            "recovery_trace": dec.recovery_trace,
+        }
+        return raw_img, rescued_img, banner, df, json_out
 
     DOMAIN_FIELDS = {
         "gst_invoice": ["supplier_gstin", "buyer_gstin", "invoice_date", "hsn_sac", "subtotal", "cgst", "sgst", "igst", "grand_total"],
@@ -331,10 +346,14 @@ def build_app(backend: str = "mock", config_path: str = "configs/default.yaml") 
                             label="Question",
                             placeholder="e.g., What is the total amount? / What is the reference date?",
                         )
+                        qa_exact = gr.Checkbox(
+                            label="Exact Field Mode (short span + Stage 2C zoomed crop; OFF = full natural JSON response)",
+                            value=False,
+                        )
                         qa_cv = gr.Checkbox(label="Stage 1: CV Pre-Read Rescue (dual-view safe)", value=True)
                         qa_cons = gr.Checkbox(label="Stage 2A: Dual-Prompt Consensus (stateless)", value=True)
-                        qa_crop = gr.Checkbox(label="Stage 2C: Zoomed Crop Re-Read & 2-of-3 Tie-Break", value=True)
-                        qa_ev = gr.Checkbox(label="Stage 2B: Verbatim Evidence-Span + Indic-Risk Gate", value=True)
+                        qa_crop = gr.Checkbox(label="Stage 2C: Zoomed Crop Re-Read & 2-of-3 Tie-Break (Exact Mode)", value=True)
+                        qa_ev = gr.Checkbox(label="Stage 2B: Verbatim Evidence-Span + Indic-Risk Gate (Exact Mode)", value=True)
                         qa_inj = gr.Checkbox(label="Security: Prompt-Injection Audit", value=True)
                         qa_lp = gr.Slider(
                             minimum=-0.80,
@@ -356,11 +375,12 @@ def build_app(backend: str = "mock", config_path: str = "configs/default.yaml") 
                     wrap=True,
                     interactive=False,
                 )
+                qa_json = gr.JSON(label="Structured JSON Output (answer / status / reason / recovery_trace)")
 
                 qa_btn.click(
                     fn=analyze_general_qa,
-                    inputs=[qa_doc, qa_question, qa_cv, qa_cons, qa_crop, qa_ev, qa_inj, qa_lp],
-                    outputs=[qa_orig, qa_rescued, qa_banner, qa_table],
+                    inputs=[qa_doc, qa_question, qa_exact, qa_cv, qa_cons, qa_crop, qa_ev, qa_inj, qa_lp],
+                    outputs=[qa_orig, qa_rescued, qa_banner, qa_table, qa_json],
                 )
 
             with gr.Tab("3. Pluggable Rule Packs (GST / Land Revenue / Court)"):
