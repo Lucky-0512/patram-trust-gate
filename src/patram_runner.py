@@ -157,10 +157,10 @@ OPEN_ENDED_P2_PROMPT_TEMPLATE = (
 
 _OPEN_ENDED_PATTERNS = (
     re.compile(r"\bwhat\s+(?:is|are)\s+this\s+(?:doc(?:ument)?|page|ticket|receipt|bill|invoice|letter|order|notice|form|coupon|note|image|scan|paper|file|pdf)\b", re.I),
-    re.compile(r"\bwhat(?:'s|\s+is)\s+this\s+about\b", re.I),
+    re.compile(r"\bwhat(?:'s|s|\s+is)?\s+(?:this\s+about|written(?:\s+in|\s+on|\s+here|\s+there)?|on\s+this\s+(?:page|doc(?:ument)?|note|image|ticket|receipt)|in\s+there|inside\s+this)\b", re.I),
     re.compile(r"\bwhat\s+(?:kind|type)\s+of\s+(?:doc(?:ument)?|page|ticket|receipt|bill|invoice|letter|order|notice|form|coupon|paper|file)\b", re.I),
-    re.compile(r"\b(?:summar(?:ize|ise)|describe|explain|tell\s+me\s+about|give\s+(?:me\s+)?an?\s+(?:overview|summary))\b", re.I),
-    re.compile(r"\bwhat\s+does\s+this\s+(?:doc(?:ument)?|page|ticket|notice|order|letter)\s+say\b", re.I),
+    re.compile(r"\b(?:summar(?:ize|ise)|describe|explain|transcribe|tell\s+me\s+about|give\s+(?:me\s+)?an?\s+(?:overview|summary))\b", re.I),
+    re.compile(r"\bwhat\s+does\s+(?:it|this(?:\s+(?:doc(?:ument)?|page|ticket|notice|order|letter|note))?)\s+say\b", re.I),
 )
 
 
