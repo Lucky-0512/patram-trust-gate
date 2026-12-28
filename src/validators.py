@@ -164,10 +164,18 @@ def classify_abstention_reason(value: str | None) -> Optional[str]:
     if "abstain" in s and len(s) <= 80:
         return "not_in_document"
     if len(s) <= 240:
+        word_count = len(s.split())
+        # Guard: if a long answer (>18 words) leads with real extracted content and only puts
+        # a caveat near the end (e.g., "THE SEATTLE GAZETTE dated Jan 16, 1864... small print is faded"),
+        # it is a partial answer with an honest disclaimer — NOT a total abstention!
+        def _is_trailing_caveat(phrase: str) -> bool:
+            idx = s.find(phrase)
+            return word_count > 18 and idx > int(len(s) * 0.45)
+
         # Check natural-language phrasing from Patram 1.5's abstention behavior
         for cat in ("source_unreadable", "ambiguous_question"):
             for phrase in ABSTAIN_CATEGORY_PATTERNS[cat]:
-                if phrase in s:
+                if phrase in s and not _is_trailing_caveat(phrase):
                     return cat
         for phrase in (
             "not in the document",
@@ -190,7 +198,7 @@ def classify_abstention_reason(value: str | None) -> Optional[str]:
             "not available",
             "not clearly",
         ):
-            if phrase in s:
+            if phrase in s and not _is_trailing_caveat(phrase):
                 # Guard: "is identified" only signals abstention when paired with "no"
                 if phrase == "is identified" and "no " not in s:
                     continue

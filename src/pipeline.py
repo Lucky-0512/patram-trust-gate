@@ -39,6 +39,8 @@ from .patram_runner import (
     EVIDENCE_VERIFY_PROMPT_TEMPLATE,
     FIELD_BBOX_PROMPT_TEMPLATE,
     INJECTION_AUDIT_PROMPT,
+    MULTI_ITEM_P1_PROMPT_TEMPLATE,
+    MULTI_ITEM_P2_PROMPT_TEMPLATE,
     OPEN_ENDED_P1_PROMPT_TEMPLATE,
     OPEN_ENDED_P2_PROMPT_TEMPLATE,
     QUESTION_BBOX_PROMPT_TEMPLATE,
@@ -46,6 +48,7 @@ from .patram_runner import (
     SINGLE_QA_REREAD_TEMPLATE,
     clean_qa_answer,
     detects_adjacent_non_english_unit,
+    is_multi_item_question,
     is_open_ended_question,
     needs_adjacent_unit_check,
     normalize_query_typos,
@@ -554,7 +557,9 @@ class PatramTrustPipeline:
         # Normalize minor user typos defensively (Case 1 `frm`/`loaction`)
         clean_q, typo_fixes = normalize_query_typos(question)
         open_ended = is_open_ended_question(clean_q)
-        max_ans_tokens = 200 if open_ended else 96
+        multi_item = (not open_ended) and is_multi_item_question(clean_q)
+        is_long_form = open_ended or multi_item
+        max_ans_tokens = 260 if multi_item else (220 if open_ended else 96)
 
         raw_rgb = image.convert("RGB")
         if pcfg.use_cv_rescue:
@@ -571,6 +576,9 @@ class PatramTrustPipeline:
         if open_ended and pcfg.use_abstention_prompt:
             p1_prompt = OPEN_ENDED_P1_PROMPT_TEMPLATE.format(question=clean_q)
             p1_tag = "qa_open_p1"
+        elif multi_item and pcfg.use_abstention_prompt:
+            p1_prompt = MULTI_ITEM_P1_PROMPT_TEMPLATE.format(question=clean_q)
+            p1_tag = "qa_list_p1"
         elif pcfg.use_abstention_prompt:
             p1_prompt = DOCVQA_PROMPT_TEMPLATE.format(question=clean_q)
             p1_tag = "docvqa_p1"
@@ -584,7 +592,7 @@ class PatramTrustPipeline:
             prompt_tag=p1_tag,
         )
         passes += 1
-        a1 = clean_qa_answer(r1.text, keep_multiline=open_ended)
+        a1 = clean_qa_answer(r1.text, keep_multiline=is_long_form, preserve_newlines=multi_item)
 
         agree: Optional[float] = None
         chosen_ans = a1
@@ -594,18 +602,23 @@ class PatramTrustPipeline:
         trace = [f"cv:{','.join(cv_actions)}", f"p1:{'ABSTAIN' if is_abstention(a1) else 'read'}"]
         if open_ended:
             trace.append("mode:open_ended")
+        elif multi_item:
+            trace.append("mode:multi_item")
         if typo_fixes:
             trace.append(f"typo_fix:{','.join(typo_fixes)}")
         if did_destructive_rescue:
             trace.append("dual_view:orig_vs_rescued")
 
         if pcfg.use_consensus:
-            p2_prompt = (
-                OPEN_ENDED_P2_PROMPT_TEMPLATE.format(question=clean_q)
-                if open_ended
-                else DOCVQA_ALT_PROMPT_TEMPLATE.format(question=clean_q)
-            )
-            p2_tag = "qa_open_p2" if open_ended else "docvqa_p2"
+            if open_ended:
+                p2_prompt = OPEN_ENDED_P2_PROMPT_TEMPLATE.format(question=clean_q)
+                p2_tag = "qa_open_p2"
+            elif multi_item:
+                p2_prompt = MULTI_ITEM_P2_PROMPT_TEMPLATE.format(question=clean_q)
+                p2_tag = "qa_list_p2"
+            else:
+                p2_prompt = DOCVQA_ALT_PROMPT_TEMPLATE.format(question=clean_q)
+                p2_tag = "docvqa_p2"
             r2 = self.runner.generate(
                 work_img,
                 p2_prompt,
@@ -613,7 +626,7 @@ class PatramTrustPipeline:
                 prompt_tag=p2_tag,
             )
             passes += 1
-            a2 = clean_qa_answer(r2.text, keep_multiline=open_ended)
+            a2 = clean_qa_answer(r2.text, keep_multiline=is_long_form, preserve_newlines=multi_item)
             r2_lp = r2.mean_logprob
             agree = string_agreement(a1, a2)
             trace.append(f"p2_agree:{agree:.2f}")
@@ -625,12 +638,12 @@ class PatramTrustPipeline:
                 chosen_lp = (r1.mean_logprob + r2_lp) / 2.0
 
         # ---- Stage 2C: Targeted OCR 3.0 Crop Re-Read + 2-of-3 Tie-Break Recovery ----
-        # Skip single-box cropping on whole-document open-ended descriptions/summaries.
+        # Skip single-box cropping on whole-document open-ended descriptions/summaries or multi-item lists.
         abstain_blur_min = self.gate_cfg.get("abstain_blur_threshold", 12.0)
         early_inj, _ = detect_prompt_injection([a1, a2]) if pcfg.use_injection_guard else (False, [])
         needs_qa_reread = (
             pcfg.use_crop_reread
-            and not open_ended
+            and not is_long_form
             and not early_inj
             and qreport.blur_score >= abstain_blur_min
             and (
@@ -707,10 +720,10 @@ class PatramTrustPipeline:
                     trace.append("stage2c:unresolved_conflict")
 
         # Audit-backed rules: verbatim evidence-span grounding + Indic-script numeric-unit risk
-        # (Skip exact-line substring check on multi-sentence open-ended summaries.)
+        # (Skip exact-line substring check on multi-sentence open-ended summaries or multi-item lists.)
         qa_rules: List[ValidationResult] = []
         evidence_quote = ""
-        if verify_evidence and not open_ended and pcfg.use_gate and not is_abstention(chosen_ans):
+        if verify_evidence and not is_long_form and pcfg.use_gate and not is_abstention(chosen_ans):
             ev_res = self.runner.generate(
                 raw_rgb,
                 EVIDENCE_VERIFY_PROMPT_TEMPLATE.format(candidate=chosen_ans, question=clean_q),
