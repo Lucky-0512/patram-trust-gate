@@ -809,5 +809,16 @@ class PatramTrustPipeline:
                 use_consensus=pcfg.use_consensus,
                 use_injection_guard=pcfg.use_injection_guard,
             )
+            # Make refusal/review reasons concrete & human-readable for clerks/auditors
+            if dec.status != STATUS_ACCEPT:
+                if "No verbatim supporting line found on the page (NOT_FOUND)." in dec.reason:
+                    dec.reason = dec.reason.replace(
+                        "No verbatim supporting line found on the page (NOT_FOUND).",
+                        f"Could not confirm an exact printed line (including currency/unit) on the page to back up '{chosen_ans}' — please check manually.",
+                    )
+                if pcfg.use_consensus and agree is not None and agree < pcfg.consensus_trigger and not dec.injection_flagged:
+                    p1_snip = a1[:90] + ("…" if len(a1) > 90 else "")
+                    p2_snip = a2[:90] + ("…" if len(a2) > 90 else "")
+                    dec.reason += f" [Pass 1: '{p1_snip}' vs. Pass 2: '{p2_snip}']"
 
         return dec, passes, qreport.to_dict()

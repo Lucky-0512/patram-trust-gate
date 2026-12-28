@@ -152,7 +152,7 @@ def decide_field_status(
             consensus_score=consensus_score,
             rules_passed=rules_ok,
             injection_flagged=False,
-            reason=f"Patram 1.5 abstained ({abs_kind}).",
+            reason=f"Model could not confirm a readable answer on this page ({abs_kind}).",
             recovery_trace=recovery_trace + [f"gate:abstain_{abs_kind}"],
         )
 
@@ -175,9 +175,13 @@ def decide_field_status(
     if require_rules and rules_ok is False:
         reasons_for_review.append("; ".join(failed_msgs))
     if require_consensus and consensus_score is not None and consensus_score < consensus_accept_min:
-        reasons_for_review.append(f"Dual-prompt disagreement (agreement={consensus_score:.2f})")
+        reasons_for_review.append(
+            f"Model gave different answers on two checks ({consensus_score:.0%} match)."
+        )
     if mean_logprob < accept_min_lp:
-        reasons_for_review.append(f"Token confidence below accept threshold ({mean_logprob:.2f} < {accept_min_lp:.2f})")
+        reasons_for_review.append(
+            f"Model was uncertain while reading (confidence {mean_logprob:.2f}, needs >= {accept_min_lp:.2f})."
+        )
 
     if reasons_for_review:
         # Very low confidence + disagreement/rule failure -> abstain instead of suggesting wrong guess
@@ -191,7 +195,7 @@ def decide_field_status(
                 consensus_score=consensus_score,
                 rules_passed=rules_ok,
                 injection_flagged=False,
-                reason="Very low confidence and conflicting reads; " + " | ".join(reasons_for_review),
+                reason="Refusing to guess — " + " ".join(reasons_for_review),
                 recovery_trace=recovery_trace + ["gate:abstain_low_conf_conflict"],
             )
         return FieldDecision(
@@ -203,7 +207,7 @@ def decide_field_status(
             consensus_score=consensus_score,
             rules_passed=rules_ok,
             injection_flagged=False,
-            reason=" | ".join(reasons_for_review),
+            reason=" ".join(reasons_for_review),
             recovery_trace=recovery_trace + ["gate:send_for_review"],
         )
 
@@ -216,6 +220,6 @@ def decide_field_status(
         consensus_score=consensus_score,
         rules_passed=rules_ok,
         injection_flagged=False,
-        reason="Verified across confidence, consensus, and deterministic checks.",
+        reason="Verified — passes agreed, confidence was high, and checks passed.",
         recovery_trace=recovery_trace + ["gate:accept"],
     )
