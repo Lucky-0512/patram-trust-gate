@@ -1,14 +1,15 @@
 # Patram Trust Gate — Eliminating Silent Errors in `Patram1.5-7B`
 
 **Patram Innovision Hackathon by BharatGen · Track 3: Zero Silent Errors**  
-**Repository:** `https://github.com/Lucky-0512/patram-trust-gate` · **Model:** `bharatgenai/Patram1.5-7B` (Apache 2.0, 4-bit NF4, `do_sample=False`)
+**Author:** T V Sai Kushal · **Repository:** `https://github.com/Lucky-0512/patram-trust-gate` · **Model:** `bharatgenai/Patram1.5-7B` (Apache 2.0, 4-bit NF4, `do_sample=False`)  
+**Companion Bug Report (all 23 screenshots):** [`docs/FAILURE_AUDIT.md`](docs/FAILURE_AUDIT.md) · [`docs/Patram1.5_Bug_Report.pdf`](docs/Patram1.5_Bug_Report.pdf)
 
 ---
 
 ## 1. Problem & Target User
-**Target user:** Digitization clerks, registry paralegals, and accounts/audit operators processing **English and English-first mixed-script** Indian scans (court orders, forms, vouchers, GST bills, archival notices). In these workflows, a **silent error** — a confident wrong date, ID, total, fabricated claim, or hidden document instruction entering a database unchecked — causes far greater harm than flagging a field for a human. Pure regional-language handwritten deeds are explicitly **out of scope** without fine-tuning, matching `Patram1.5-7B`'s model card.
+**Objective.** Make Patram 1.5 trustworthy enough for selective automation: eliminate silent errors while recovering readable answers to curb unnecessary abstentions—so reviewers inspect flagged exceptions rather than checking every document.
 
-**Core differentiator:** *Anyone can dump uncertain fields to a human.* Our thesis is **Recover First → Verify Second → Gate Last**: actively recover readable fields to minimize false abstentions and maximize accurate auto-acceptance, while quarantining unreadable, conflicting, or tampered fields to drive silent errors to zero.
+**Target user:** Digitization clerks, registry paralegals, and accounts/audit operators processing **English and English-first mixed-script** Indian scans (court orders, forms, vouchers, GST bills, archival notices). In these workflows, a **silent error** — a confident wrong date, ID, total, fabricated claim, or hidden document instruction entering a database unchecked — causes far greater harm than flagging a field for a human. Pure regional-language handwritten deeds are explicitly **out of scope** without fine-tuning, matching `Patram1.5-7B`'s model card.
 
 ## 2. Approach & Deep Use of `Patram1.5-7B`
 **Patram Trust Gate** wraps `Patram1.5-7B` in a **stateless 3-stage loop** returning **`accept`**, **`send for review`**, or **`abstain`**, plain-English reasons (showing competing Pass 1 vs. Pass 2 reads), a full `recovery_trace`, and structured JSON output:
