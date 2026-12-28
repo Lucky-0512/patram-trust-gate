@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-from typing import Tuple
+from typing import Dict, Tuple
 
 import gradio as gr
 import pandas as pd
