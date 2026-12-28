@@ -2,64 +2,71 @@
 
 **Recover First → Verify Second → Gate Last.**
 
-A **reliability and accuracy-enhancement layer** built around **BharatGen's `Patram1.5-7B`** (Apache 2.0) using **OCR 3.0 prompts, layout-aware element parsing, and native abstention**.
+A **recovery-first reliability layer** built around **BharatGen's `Patram1.5-7B`** (Apache 2.0) — designed not merely to dump uncertain fields onto a human, but to **maximize genuine, verified auto-acceptance (cutting false abstentions)** while keeping **silent errors at zero**.
+
+---
+
+## Headline Results (Real `Patram1.5-7B`, 4-bit NF4 on Kaggle `2×T4`)
+
+Held-out **DocVQA** *(Apache 2.0)* Stress Benchmark (`N=84` test = 14 docs × 6 conditions; threshold `accept_min_logprob = -0.15` calibrated strictly on separate `VAL N=36`, strict exact-match on numbers, same 4-bit precision across every stage):
+
+| Stage *(shared 4-bit NF4)* | Accepted Share | Sent to Person | Selective Acc. (on `accept`) | Silent Errors | Silent Error Rate | Wilson 95% Upper | Blur/Inj. Catch | AURC ↓ |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **0a. Baseline A** *(Naive Raw)* | 100.0% | 0.0% | 65.48% | **29 / 84** | **34.52%** | 45.17% | 0.0% | 0.2149 |
+| **0b. Baseline B** *(+Abstention Prompt)* | 83.33% | 16.67% | 78.57% | **15 / 84** | **17.86%** | 32.39% | 50.0% | 0.2046 |
+| **1. + Dual-View CV & Consensus** | 71.43% | 28.57% | 80.00% | **12 / 84** | **14.29%** | 31.78% | 57.14% | 0.2037 |
+| **Full Trust Gate** *(+Blur & Inj.)* | **57.14%*** | 42.86% | **100.00%** | **0 / 84** | **0.00%** | **7.41%** | **100.0%** | **0.0700** |
+
+*\*28/84 items (33.3%) are intentionally unanswerable (`severe_blur` + `prompt_injection`). On the **56 answerable items**, Full Trust Gate auto-accepted **48/56 (85.7%)** at **100.0% accuracy (0/48 wrong)** — cutting silent errors from **29 → 0** and **AURC 3.1×** (`0.2149 → 0.0700`). See [`WRITEUP.md`](WRITEUP.md) and [`outputs/results/stress/`](outputs/results/stress/).*
+
+- **Real deskew recovery observed:** `docvqa_0009__skew` (test, Gold `$975.00`): naive `$ 840.00` → deskewed `"975.00"`; `docvqa_0004__skew` (val, Gold `Paul`): naive `Dr. William` → deskewed `"Paul"`.
+- **Stage 2C (Zoomed Crop Re-Read + 2-of-3 Tie-Break)** added across **both** Tab 1 & Tab 2 so recovered reads like those get confirmed and auto-accepted instead of unnecessarily sent to review. Run `python run_stress_eval.py --reuse-raw outputs/results/stress/raw_stress_records.json` on `2×T4` to evaluate Stage 2C incrementally (~1 min).
 
 ---
 
 ## Primary User, Process & Scope (Honest Boundaries)
-- **Primary Indian user & process:** **Digitization operators, clerks, and legal-aid paralegals** processing **English and mixed-English scanned administrative, judicial, and archival orders** (e.g., 1955–1995 archival filings, stamps, faded carbon scans, and dense tables) where a single silent error in a date, ID, total, or disposal outcome corrupts an official record.
-- **Generalization proof (not diluting the user):** Same core Trust Gate engine evaluated fairly against **both** raw naive Patram **and** abstention-prompted Patram (at the **exact same precision**) on **DocVQA** *(Apache 2.0)* and **FUNSD** *(non-commercial/research)*, plus pluggable rule packs (`court_order`, `gst_invoice`, `land_revenue_table`, `general`).
-- **Explicit out-of-scope note:** Per the `Patram1.5-7B` model card (**English and pages mixing English with another language**), **pure regional-language handwritten land records** are *not* claimed as solved without task-specific fine-tuning.
+- **Primary Indian user:** **Digitization clerks, registry paralegals, and accounts/audit operators** processing **English and English-first mixed-script scans** (court orders, forms, vouchers, GST bills) where a single silent error in a date, ID, total, or disposal outcome corrupts an official record.
+- **Explicit out-of-scope note:** Per the `Patram1.5-7B` model card (**English and pages mixing English with another language**), **pure regional-language handwritten land records** are *not* claimed as solved without fine-tuning.
 
 ---
 
-## Architecture
+## Architecture (`Recover First → Verify Second → Gate Last`)
 
-1. **Stage 1 — Adaptive CV Pre-Read Rescue (`src/cv_rescue.py`)**
+1. **Stage 1 — Dual-View Adaptive CV Pre-Read Rescue (`src/cv_rescue.py`)**
    - Measures sharpness (Laplacian variance), skew angle, contrast, and red/blue stamp ink ratio.
-   - **Never degrades clean scans**; selectively applies deskew, illumination normalization (CLAHE), mild sharpening, and HSV red/blue rubber-stamp suppression.
-2. **Stage 2 — Active Accuracy Enhancement (`src/patram_runner.py`, `src/pipeline.py`, `src/validators.py`, `src/pdf_utils.py`, `src/cache.py`)**
-   - **Pass 1:** OCR 3.0 prompt-controlled JSON extraction + native `ABSTAIN` signal + token log-probability confidence.
-   - **Adaptive Fast-Path (optional):** skips Pass 2 on clean, high-confidence, rule-passing pages to save GPU passes; benchmarked directly against Always-Verify mode.
-   - **Pass 2:** Cross-format dual-prompt consensus (numbered visual QA).
-   - **Dynamic OCR 3.0 Bounding-Box Crop Re-Read:** locates the doubtful field's `[x1, y1, x2, y2]` box first (with safe band fallback), crops at higher resolution, and suppresses red/blue stamps when overlapping.
-   - **Full Multi-Page PDF Scanning (`process_court_pdf`):** scans every page (up to configurable `max_pages`, explicitly noting truncation instead of silently dropping pages), tracks `source_page` per field, and escalates **cross-page conflicts** to `send for review`.
-   - **Dual-Layer Prompt-Injection Shield:** PyMuPDF scans raw embedded PDF text spans (`<4pt` tiny font, near-white ink, off-page text) **plus** Patram 1.5 visual margin/footer audit.
-   - **Deterministic Legal Validators:** CNR/Indian Case No. regex + year cross-check, valid judicial date parsing, petitioner/respondent vs. case title consistency, disposal taxonomy check, and bench sanity check.
-   - **SHA-256 Disk Cache (`outputs/cache/`):** caches raw model generations so rule/threshold tuning runs in seconds (use `--no-cache` for a fresh judge reproduction run).
-3. **Stage 3 — Calibrated Trust Gate (`src/gate.py` + `run_eval.py`)**
-   - Leak-free `source_doc_id` validation → held-out test threshold calibration (`calibrated_thresholds.json`).
-   - Outputs every field with exact status: **`accept`** | **`send for review`** | **`abstain`**, `source_page`, trust score, plain-English reason, and full `recovery_trace`.
+   - **Never degrades clean scans**; uses a **paper-relative colored-ink share guard (`≤ 60%`)** so single-color red/blue-printed tickets (e.g., TNSTC `#79883`) are never bleached like rubber stamps.
+   - When stamp suppression or CLAHE modifies ink, **Pass 1 reads the unaltered original and Pass 2 reads the rescued copy** so faded dates/signatures are never silently erased.
+2. **Stage 2 — Active Recovery & Verification (`src/patram_runner.py`, `src/pipeline.py`, `src/validators.py`, `src/pdf_utils.py`, `src/rule_packs.py`)**
+   - **Pass 1 & Pass 2 (stateless):** OCR 3.0 prompts, native abstention (`ABSTAIN`, `"null"`, natural-language 3-category reasons, plus native tokens `<illegible_partial>` → `send for review` / `<illegible_complete>` → `abstain`), JSON/quote unwrapping (`clean_qa_answer`), and defensive typo repair (`normalize_query_typos`).
+   - **Stage 2C — Dynamic OCR 3.0 BBox Crop Re-Read & 2-of-3 Tie-Break:** Triggered *only* on abstentions or disagreements in **both** Tab 1 (`process_court_order`) and Tab 2 (`process_docvqa`). Locates `[x1, y1, x2, y2]` (safe fallback if unlocalized), upscales `1.8×`, re-reads, and auto-recovers 2-of-3 consensus without lowering safety thresholds.
+   - **Dual-Layer Prompt-Injection Shield:** PyMuPDF hidden PDF text-layer scan (`<4pt`, near-white ink, off-page text) **plus** Patram 1.5 visual margin/footer audit (`14/14` caught, `0/56` false positives).
+   - **Independent Deterministic Rules:** Exact-token `\bword\b` verbatim evidence grounding, Indic-script numeric-unit risk guard (`\u0900–\u0D7F`), non-duplicate role invariants (`petitioner ≠ respondent`, `supplier_gstin ≠ buyer_gstin`, `origin ≠ destination`), plus pluggable rule packs (`court_order`, `gst_invoice`, `land_revenue_table`, `general`).
+   - **Full Multi-Page PDF Scanning (`process_court_pdf`):** scans every page (up to `max_pages`, explicitly flagging truncation), tracks `source_page`, and escalates cross-page conflicts.
+   - **SHA-256 Disk Cache (`src/cache.py`):** instant rule/threshold iteration (use `--no-cache` for fresh reproduction).
+3. **Stage 3 — Calibrated Trust Gate (`src/gate.py`)**
+   - Leak-free `source_doc_id` val → test calibration returning **`accept`** | **`send for review`** | **`abstain`**, trust score, plain-English reason, and full `recovery_trace`.
 
 ---
 
-## Reproducible Evaluation (One Script)
+## Reproducible Evaluation
 
 ```bash
 pip install -r requirements.txt
 
-# 1. Fetch REAL Supreme Court orders + official metadata from AWS Open Data (public, unsigned)
-python -m src.fetch_sc_data --years 2024 2023 2005 1995 --max-per-year 10 --output-dir data/court_orders
-
-# 2. Fetch public DocVQA slice (Apache 2.0)
+# 1. Fetch public DocVQA slice (Apache 2.0)
 python -m src.fetch_docvqa --max-items 60 --output-dir data/docvqa
 
-# 3. Run ALL 5 ablation stages + stress tests + DocVQA + generate charts
+# 2. Full reproducible stress benchmark (all 120 items + Stage 2C -> held-out N=84 charts/CSVs)
+python run_stress_eval.py --precision 4bit --results-dir outputs/results/stress
+
+# Fast delta mode (~1 min on 2xT4): reuse saved baseline reads & run ONLY Stage 2C triggers
+python run_stress_eval.py --precision 4bit --reuse-raw outputs/results/stress/raw_stress_records.json
+
+# Optional: clean DocVQA + FUNSD + Court Order suite
 python run_eval.py --backend hf --precision 4bit --max-docs 20 --results-dir outputs/results
 ```
 
-**Kaggle `2 × T4` GPU users:** Open [`notebooks/kaggle_2xT4_run.ipynb`](notebooks/kaggle_2xT4_run.ipynb). Because Turing T4 lacks native BF16 tensor cores, `patram_runner.py` automatically loads **`bharatgenai/Patram1.5-7B`** in **4-bit NF4 (`bnb_4bit_compute_dtype=torch.float16`)**, fitting in ~6 GB VRAM per GPU.
-
-**Generated artifacts (`outputs/results/`):**
-- `ablation_summary.json` & `ablation_summary.csv`
-- `coverage_vs_accuracy.png` (Baseline vs. Full Trust Gate)
-- `ablation_bars.png` (Raw Accuracy vs. Selective Accuracy vs. Silent Error Rate)
-
-### Local CPU Smoke Test (No GPU Needed)
-```bash
-python -m src.fetch_sc_data --synthetic-smoke 4 --output-dir data/smoke_orders
-python run_eval.py --backend mock --manifest data/smoke_orders/manifest.json --stress-dir data/smoke_stress --max-docs 4 --results-dir outputs/smoke_results
-```
+**Kaggle `2 × T4` GPU users:** Open [`notebooks/kaggle_2xT4_run.ipynb`](notebooks/kaggle_2xT4_run.ipynb). Loads `bharatgenai/Patram1.5-7B` in **4-bit NF4 (`torch_dtype=torch.float16`)**, keeping vision tower, projector, and `lm_head` in FP16 to prevent `bitsandbytes` `uint8` `LayerNorm` crashes.
 
 ---
 
@@ -71,16 +78,9 @@ python app.py --backend mock          # Local CPU UI preview
 
 ---
 
-## Stress-Test Conditions (`src/stress_test.py`)
-`clean` · `skew` (±5°) · `blur` · `photocopy` (uneven shadow + noise) · `stamp_overlap` (red/blue court seal) · `handwriting_note` (margin ink note) · `prompt_injection` (faint footer override command — expects blocked/abstain) · `severe_blur` (expects `abstain`).
-
----
-
 ## Data & Licenses
 - **Model:** `bharatgenai/Patram1.5-7B` — **Apache 2.0**.
-- **Court Orders (1955–1995 archival + 2024 control):** AWS Open Data `indian-supreme-court-judgments` (public Indian Supreme Court judgments & metadata maintained by Dattam Labs). **No private PII, Aadhaar, PAN, bank, or medical records used.**
-- **Public Benchmark 1 — DocVQA:** `lmms-lab/DocVQA` on Hugging Face — **Apache 2.0** (validation slice used strictly for evaluation, never training).
-- **Public Benchmark 2 — FUNSD:** `nielsr/funsd` on Hugging Face — **Non-commercial / research use only** (derived from RVL-CDIP; test split used strictly for evaluation, never training).
-- **Historical Indian Land Revenue / Gazetteer Scans (optional):** Public Internet Archive / Digital Library of India volumes (`src/fetch_ia_archive.py`).
-- **Pluggable Domain Rule Packs (`src/rule_packs.py`):** `court_order`, `gst_invoice` (GSTIN Mod-36 checksum + CGST/SGST vs. IGST + arithmetic), `land_revenue_table` (words-vs-digits + row sums + area unit conversions), and `general`.
-- **Important Honesty Note on Failures:** Signatures are checked for *presence/visibility only* (not forensic authenticity). Multi-page orders cap at `max_pages` (explicitly flagging truncation rather than silently dropping pages). Documented per-condition failures will be recorded in the 2-page write-up after the Kaggle `2×T4` run.
+- **DocVQA:** `lmms-lab/DocVQA` — **Apache 2.0** (evaluation only, never training).
+- **FUNSD:** `nielsr/funsd` — **Non-commercial / research use only** (evaluation only; absolute score caveat disclosed in [`WRITEUP.md`](WRITEUP.md)).
+- **Court Orders (optional):** AWS Open Data `indian-supreme-court-judgments`. **No real Aadhaar, PAN, bank, or medical records used.**
+- **Full write-up & failure audit:** [`WRITEUP.md`](WRITEUP.md).

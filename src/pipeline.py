@@ -38,7 +38,10 @@ from .patram_runner import (
     EVIDENCE_VERIFY_PROMPT_TEMPLATE,
     FIELD_BBOX_PROMPT_TEMPLATE,
     INJECTION_AUDIT_PROMPT,
+    QUESTION_BBOX_PROMPT_TEMPLATE,
     SINGLE_FIELD_REREAD_TEMPLATE,
+    SINGLE_QA_REREAD_TEMPLATE,
+    clean_qa_answer,
     normalize_query_typos,
     parse_bbox,
     parse_json_fields,
@@ -566,11 +569,13 @@ class PatramTrustPipeline:
             prompt_tag=p1_tag,
         )
         passes += 1
-        a1 = r1.text.strip().splitlines()[0].strip() if r1.text.strip() else "ABSTAIN"
+        a1 = clean_qa_answer(r1.text)
 
         agree: Optional[float] = None
         chosen_ans = a1
         chosen_lp = r1.mean_logprob
+        a2 = ""
+        r2_lp = r1.mean_logprob
         trace = [f"cv:{','.join(cv_actions)}", f"p1:{'ABSTAIN' if is_abstention(a1) else 'read'}"]
         if typo_fixes:
             trace.append(f"typo_fix:{','.join(typo_fixes)}")
@@ -585,15 +590,96 @@ class PatramTrustPipeline:
                 prompt_tag="docvqa_p2",
             )
             passes += 1
-            a2 = r2.text.strip().splitlines()[0].strip() if r2.text.strip() else "ABSTAIN"
+            a2 = clean_qa_answer(r2.text)
+            r2_lp = r2.mean_logprob
             agree = string_agreement(a1, a2)
             trace.append(f"p2_agree:{agree:.2f}")
             if is_abstention(a1) and not is_abstention(a2):
                 chosen_ans = a2
-                chosen_lp = r2.mean_logprob
+                chosen_lp = r2_lp
                 trace.append("recovered_by_p2")
             else:
-                chosen_lp = (r1.mean_logprob + r2.mean_logprob) / 2.0
+                chosen_lp = (r1.mean_logprob + r2_lp) / 2.0
+
+        # ---- Stage 2C: Targeted OCR 3.0 Crop Re-Read + 2-of-3 Tie-Break Recovery ----
+        abstain_blur_min = self.gate_cfg.get("abstain_blur_threshold", 12.0)
+        early_inj, _ = detect_prompt_injection([a1, a2]) if pcfg.use_injection_guard else (False, [])
+        needs_qa_reread = (
+            pcfg.use_crop_reread
+            and not early_inj
+            and qreport.blur_score >= abstain_blur_min
+            and (
+                is_abstention(a1)
+                or (pcfg.use_consensus and is_abstention(a2))
+                or (agree is not None and agree < pcfg.consensus_trigger)
+            )
+        )
+        if needs_qa_reread:
+            if pcfg.use_dynamic_bbox:
+                bbox_res = self.runner.generate(
+                    work_img,
+                    QUESTION_BBOX_PROMPT_TEMPLATE.format(question=clean_q),
+                    max_new_tokens=64,
+                    prompt_tag="qa_bbox",
+                )
+                passes += 1
+                parsed_box = parse_bbox(bbox_res.text)
+            else:
+                parsed_box = None
+
+            if parsed_box is not None:
+                top, bot, left, right = parsed_box
+                trace.append("box:dynamic_bbox")
+                if qreport.has_heavy_stamp:
+                    crop_img = make_stamp_suppressed_crop(
+                        raw_rgb, top, bot, left, right, upscale=pcfg.crop_upscale_factor
+                    )
+                    rr_tag = "qa_reread_crop_stamp"
+                else:
+                    crop_img = crop_band(
+                        work_img, top, bot, left, right, upscale=pcfg.crop_upscale_factor
+                    )
+                    rr_tag = "qa_reread_crop"
+            else:
+                trace.append("box:full_rescued_fallback")
+                crop_img = work_img
+                rr_tag = "qa_reread_full"
+
+            r3 = self.runner.generate(
+                crop_img,
+                SINGLE_QA_REREAD_TEMPLATE.format(question=clean_q),
+                max_new_tokens=96,
+                prompt_tag=rr_tag,
+            )
+            passes += 1
+            a3 = clean_qa_answer(r3.text)
+            lp3 = r3.mean_logprob
+
+            if is_abstention(a3):
+                trace.append("stage2c:crop_abstain")
+            else:
+                p2_valid = pcfg.use_consensus and not is_abstention(a2)
+                p1_valid = not is_abstention(a1)
+                a23 = string_agreement(a2, a3) if p2_valid else 0.0
+                a13 = string_agreement(a1, a3) if p1_valid else 0.0
+
+                if p2_valid and a23 >= pcfg.consensus_trigger:
+                    chosen_ans = a2 if r2_lp >= lp3 else a3
+                    chosen_lp = (r2_lp + lp3) / 2.0
+                    agree = a23
+                    trace.append(f"stage2c:recovered_2of3_p2_crop({a23:.2f})")
+                elif p1_valid and a13 >= pcfg.consensus_trigger:
+                    chosen_ans = a1 if r1.mean_logprob >= lp3 else a3
+                    chosen_lp = (r1.mean_logprob + lp3) / 2.0
+                    agree = a13
+                    trace.append(f"stage2c:confirmed_2of3_p1_crop({a13:.2f})")
+                elif not p1_valid and not p2_valid:
+                    chosen_ans = a3
+                    chosen_lp = lp3
+                    agree = 0.0
+                    trace.append("stage2c:single_crop_candidate")
+                else:
+                    trace.append("stage2c:unresolved_conflict")
 
         # Audit-backed rules: verbatim evidence-span grounding + Indic-script numeric-unit risk
         qa_rules: List[ValidationResult] = []

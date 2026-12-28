@@ -152,6 +152,7 @@ def build_app(backend: str = "mock", config_path: str = "configs/default.yaml") 
         question: str,
         use_cv: bool,
         use_consensus: bool,
+        use_crop_reread: bool,
         use_evidence: bool,
         use_inj: bool,
         accept_lp: float,
@@ -166,7 +167,8 @@ def build_app(backend: str = "mock", config_path: str = "configs/default.yaml") 
         pcfg = PipelineConfig(
             use_cv_rescue=use_cv,
             use_consensus=use_consensus,
-            use_crop_reread=False,
+            use_crop_reread=use_crop_reread,
+            use_dynamic_bbox=True,
             use_rules=False,
             use_injection_guard=use_inj,
             use_gate=True,
@@ -179,6 +181,12 @@ def build_app(backend: str = "mock", config_path: str = "configs/default.yaml") 
             verify_evidence=use_evidence,
         )
 
+        rec_tag = ""
+        if any("stage2c:recovered_2of3_p2_crop" in t for t in dec.recovery_trace):
+            rec_tag = "  |  **Recovery:** `2-of-3 tie-break (Rescued + Crop)`"
+        elif any("stage2c:confirmed_2of3_p1_crop" in t for t in dec.recovery_trace):
+            rec_tag = "  |  **Recovery:** `2-of-3 tie-break (Orig + Crop)`"
+
         if dec.injection_flagged:
             banner = "**ALERT — Prompt Injection Detected & Blocked!** Answer quarantined to `abstain`."
         else:
@@ -188,6 +196,7 @@ def build_app(backend: str = "mock", config_path: str = "configs/default.yaml") 
                 f"**Trust Score:** `{dec.confidence_score:.2f}`  |  "
                 f"**Passes Used:** `{passes}`  |  "
                 f"Blur: `{qr['blur_score']}` · Skew: `{qr['skew_angle_deg']}°`"
+                f"{rec_tag}"
             )
 
         df = pd.DataFrame(
@@ -324,6 +333,7 @@ def build_app(backend: str = "mock", config_path: str = "configs/default.yaml") 
                         )
                         qa_cv = gr.Checkbox(label="Stage 1: CV Pre-Read Rescue (dual-view safe)", value=True)
                         qa_cons = gr.Checkbox(label="Stage 2A: Dual-Prompt Consensus (stateless)", value=True)
+                        qa_crop = gr.Checkbox(label="Stage 2C: Zoomed Crop Re-Read & 2-of-3 Tie-Break", value=True)
                         qa_ev = gr.Checkbox(label="Stage 2B: Verbatim Evidence-Span + Indic-Risk Gate", value=True)
                         qa_inj = gr.Checkbox(label="Security: Prompt-Injection Audit", value=True)
                         qa_lp = gr.Slider(
@@ -349,7 +359,7 @@ def build_app(backend: str = "mock", config_path: str = "configs/default.yaml") 
 
                 qa_btn.click(
                     fn=analyze_general_qa,
-                    inputs=[qa_doc, qa_question, qa_cv, qa_cons, qa_ev, qa_inj, qa_lp],
+                    inputs=[qa_doc, qa_question, qa_cv, qa_cons, qa_crop, qa_ev, qa_inj, qa_lp],
                     outputs=[qa_orig, qa_rescued, qa_banner, qa_table],
                 )
 
