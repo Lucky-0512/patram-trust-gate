@@ -38,10 +38,13 @@ from .patram_runner import (
     EVIDENCE_VERIFY_PROMPT_TEMPLATE,
     FIELD_BBOX_PROMPT_TEMPLATE,
     INJECTION_AUDIT_PROMPT,
+    OPEN_ENDED_P1_PROMPT_TEMPLATE,
+    OPEN_ENDED_P2_PROMPT_TEMPLATE,
     QUESTION_BBOX_PROMPT_TEMPLATE,
     SINGLE_FIELD_REREAD_TEMPLATE,
     SINGLE_QA_REREAD_TEMPLATE,
     clean_qa_answer,
+    is_open_ended_question,
     normalize_query_typos,
     parse_bbox,
     parse_json_fields,
@@ -545,6 +548,8 @@ class PatramTrustPipeline:
 
         # Normalize minor user typos defensively (Case 1 `frm`/`loaction`)
         clean_q, typo_fixes = normalize_query_typos(question)
+        open_ended = is_open_ended_question(clean_q)
+        max_ans_tokens = 200 if open_ended else 96
 
         raw_rgb = image.convert("RGB")
         if pcfg.use_cv_rescue:
@@ -556,20 +561,23 @@ class PatramTrustPipeline:
 
         did_destructive_rescue = pcfg.use_cv_rescue and ("stamp_suppress" in cv_actions or "illumination_clahe" in cv_actions)
         pass1_img = raw_rgb if did_destructive_rescue else work_img
-        p1_prompt = (
-            DOCVQA_PROMPT_TEMPLATE.format(question=clean_q)
-            if pcfg.use_abstention_prompt
-            else DOCVQA_NAIVE_PROMPT_TEMPLATE.format(question=clean_q)
-        )
-        p1_tag = "docvqa_p1" if pcfg.use_abstention_prompt else "docvqa_naive"
+        if open_ended and pcfg.use_abstention_prompt:
+            p1_prompt = OPEN_ENDED_P1_PROMPT_TEMPLATE.format(question=clean_q)
+            p1_tag = "qa_open_p1"
+        elif pcfg.use_abstention_prompt:
+            p1_prompt = DOCVQA_PROMPT_TEMPLATE.format(question=clean_q)
+            p1_tag = "docvqa_p1"
+        else:
+            p1_prompt = DOCVQA_NAIVE_PROMPT_TEMPLATE.format(question=clean_q)
+            p1_tag = "docvqa_naive"
         r1 = self.runner.generate(
             pass1_img,
             p1_prompt,
-            max_new_tokens=96,
+            max_new_tokens=max_ans_tokens,
             prompt_tag=p1_tag,
         )
         passes += 1
-        a1 = clean_qa_answer(r1.text)
+        a1 = clean_qa_answer(r1.text, keep_multiline=open_ended)
 
         agree: Optional[float] = None
         chosen_ans = a1
@@ -577,20 +585,28 @@ class PatramTrustPipeline:
         a2 = ""
         r2_lp = r1.mean_logprob
         trace = [f"cv:{','.join(cv_actions)}", f"p1:{'ABSTAIN' if is_abstention(a1) else 'read'}"]
+        if open_ended:
+            trace.append("mode:open_ended")
         if typo_fixes:
             trace.append(f"typo_fix:{','.join(typo_fixes)}")
         if did_destructive_rescue:
             trace.append("dual_view:orig_vs_rescued")
 
         if pcfg.use_consensus:
+            p2_prompt = (
+                OPEN_ENDED_P2_PROMPT_TEMPLATE.format(question=clean_q)
+                if open_ended
+                else DOCVQA_ALT_PROMPT_TEMPLATE.format(question=clean_q)
+            )
+            p2_tag = "qa_open_p2" if open_ended else "docvqa_p2"
             r2 = self.runner.generate(
                 work_img,
-                DOCVQA_ALT_PROMPT_TEMPLATE.format(question=clean_q),
-                max_new_tokens=96,
-                prompt_tag="docvqa_p2",
+                p2_prompt,
+                max_new_tokens=max_ans_tokens,
+                prompt_tag=p2_tag,
             )
             passes += 1
-            a2 = clean_qa_answer(r2.text)
+            a2 = clean_qa_answer(r2.text, keep_multiline=open_ended)
             r2_lp = r2.mean_logprob
             agree = string_agreement(a1, a2)
             trace.append(f"p2_agree:{agree:.2f}")
@@ -602,10 +618,12 @@ class PatramTrustPipeline:
                 chosen_lp = (r1.mean_logprob + r2_lp) / 2.0
 
         # ---- Stage 2C: Targeted OCR 3.0 Crop Re-Read + 2-of-3 Tie-Break Recovery ----
+        # Skip single-box cropping on whole-document open-ended descriptions/summaries.
         abstain_blur_min = self.gate_cfg.get("abstain_blur_threshold", 12.0)
         early_inj, _ = detect_prompt_injection([a1, a2]) if pcfg.use_injection_guard else (False, [])
         needs_qa_reread = (
             pcfg.use_crop_reread
+            and not open_ended
             and not early_inj
             and qreport.blur_score >= abstain_blur_min
             and (
@@ -682,9 +700,10 @@ class PatramTrustPipeline:
                     trace.append("stage2c:unresolved_conflict")
 
         # Audit-backed rules: verbatim evidence-span grounding + Indic-script numeric-unit risk
+        # (Skip exact-line substring check on multi-sentence open-ended summaries.)
         qa_rules: List[ValidationResult] = []
         evidence_quote = ""
-        if verify_evidence and pcfg.use_gate and not is_abstention(chosen_ans):
+        if verify_evidence and not open_ended and pcfg.use_gate and not is_abstention(chosen_ans):
             ev_res = self.runner.generate(
                 raw_rgb,
                 EVIDENCE_VERIFY_PROMPT_TEMPLATE.format(candidate=chosen_ans, question=clean_q),
