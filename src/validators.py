@@ -445,10 +445,14 @@ def verify_verbatim_evidence(answer: str, evidence_quote: str) -> Tuple[bool, st
 
     # For short entity/word answers (<= 4 words), require exact word-boundary match!
     # Prevents "Indian" from matching "India" (Case 4: 1864 Seattle Gazette).
+    # Collapse spaces strictly around hyphens/slashes (e.g., "10 -06-2021" == "10-06-2021")
+    # without altering word characters or digits.
     words = ans_core.split()
     if len(words) <= 4:
-        pattern = r"(?<!\w)" + re.escape(ans_core) + r"(?!\w)"
-        if re.search(pattern, quote, flags=re.IGNORECASE):
+        ans_norm = re.sub(r"\s*([-/:])\s*", r"\1", ans_core)
+        quote_norm = re.sub(r"\s*([-/:])\s*", r"\1", quote)
+        pattern = r"(?<!\w)" + re.escape(ans_norm) + r"(?!\w)"
+        if re.search(pattern, quote_norm, flags=re.IGNORECASE):
             return True, f"Exact match for '{ans_core}' confirmed inside quoted span."
         return False, f"Claim '{ans_core}' not found verbatim (word-boundary) inside quote: '{quote[:120]}'"
 
