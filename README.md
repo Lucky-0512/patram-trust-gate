@@ -15,12 +15,14 @@ Held-out **DocVQA** *(Apache 2.0)* Stress Benchmark (`N=84` test = 14 docs × 6 
 | **0a. Baseline A** *(Naive Raw)* | 100.0% | 0.0% | 65.48% | **29 / 84** | **34.52%** | 45.17% | 0.0% | 0.2149 |
 | **0b. Baseline B** *(+Abstention Prompt)* | 83.33% | 16.67% | 78.57% | **15 / 84** | **17.86%** | 32.39% | 50.0% | 0.2046 |
 | **1. + Dual-View CV & Consensus** | 71.43% | 28.57% | 80.00% | **12 / 84** | **14.29%** | 31.78% | 57.14% | 0.2037 |
-| **Full Trust Gate** *(+Blur & Inj.)* | **57.14%*** | 42.86% | **100.00%** | **0 / 84** | **0.00%** | **7.41%** | **100.0%** | **0.0700** |
+| **2. + Stage 2C Crop Tie-Break** | 72.62% | 27.38% | 80.33% | **12 / 84** | **14.29%** | 31.31% | 57.14% | 0.2007 |
+| **3. Full Trust Gate** *(+Blur & Inj.)* | **58.33%*** | 41.67% | **100.00%** | **0 / 84** | **0.00%** | **7.27%** | **100.0%** | **0.0650** |
 
-*\*28/84 items (33.3%) are intentionally unanswerable (`severe_blur` + `prompt_injection`). On the **56 answerable items**, Full Trust Gate auto-accepted **48/56 (85.7%)** at **100.0% accuracy (0/48 wrong)** — cutting silent errors from **29 → 0** and **AURC 3.1×** (`0.2149 → 0.0700`). See [`WRITEUP.md`](WRITEUP.md) and [`outputs/results/stress/`](outputs/results/stress/).*
+*\*28/84 items (33.3%) are intentionally unanswerable (`severe_blur` + `prompt_injection`). On the **56 answerable items**, Full Trust Gate auto-accepted **49/56 (87.5%)** at **100.0% accuracy (0/49 wrong; Wilson 95% upper bound = 7.27%)** — raising raw accuracy **`98.21% → 100.00%`**, cutting silent errors **`29 → 0`**, and cutting **AURC 3.3×** (`0.2149 → 0.0650`) for only **`+0.02` extra passes/doc** (`5/120` triggered, `45s` on `2×T4`). See [`WRITEUP.md`](WRITEUP.md) and [`outputs/results/stress/`](outputs/results/stress/).*
 
-- **Real deskew recovery observed:** `docvqa_0009__skew` (test, Gold `$975.00`): naive `$ 840.00` → deskewed `"975.00"`; `docvqa_0004__skew` (val, Gold `Paul`): naive `Dr. William` → deskewed `"Paul"`.
-- **Stage 2C (Zoomed Crop Re-Read + 2-of-3 Tie-Break)** added across **both** Tab 1 & Tab 2 so recovered reads like those get confirmed and auto-accepted instead of unnecessarily sent to review. Run `python run_stress_eval.py --reuse-raw outputs/results/stress/raw_stress_records.json` on `2×T4` to evaluate Stage 2C incrementally (~1 min).
+- **Real Stage 2C recoveries (zero hardcoding):**
+  - `docvqa_0009__skew` (test, Gold `$975.00`): naive `$ 840.00` → deskewed `975.00` → Stage 2C tie-break **`975.00`** (`recovered_2of3_p2_crop`, `lp = -0.0819`) → **auto-`ACCEPT`** (`skew` coverage **`78.6% → 85.7%`**).
+  - `docvqa_0005__skew` (val, Gold `1128 SIXTEENTH ST…`): Pass 1 `112B…` + native `<illegible_partial>` → Stage 2C `dynamic_bbox` zoomed crop recovered **`1128…`** (`lp = -0.0479`).
 
 ---
 
