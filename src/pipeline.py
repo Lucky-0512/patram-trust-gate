@@ -28,6 +28,7 @@ from .gate import (
     string_agreement,
 )
 from .patram_runner import (
+    ADJACENT_UNIT_CHECK_PROMPT_TEMPLATE,
     BasePatramRunner,
     COURT_NAIVE_JSON_PROMPT,
     COURT_PASS1_JSON_PROMPT,
@@ -44,7 +45,9 @@ from .patram_runner import (
     SINGLE_FIELD_REREAD_TEMPLATE,
     SINGLE_QA_REREAD_TEMPLATE,
     clean_qa_answer,
+    detects_adjacent_non_english_unit,
     is_open_ended_question,
+    needs_adjacent_unit_check,
     normalize_query_typos,
     parse_bbox,
     parse_json_fields,
@@ -718,13 +721,33 @@ class PatramTrustPipeline:
 
         if pcfg.use_gate and not is_abstention(chosen_ans):
             irisk = detect_indic_script_risk(f"{chosen_ans} {evidence_quote}")
-            if irisk["indic_adjacent_to_number"]:
+            adj_unit_hit = False
+            adj_note = ""
+            if (
+                verify_evidence
+                and not open_ended
+                and not irisk["indic_adjacent_to_number"]
+                and needs_adjacent_unit_check(clean_q, chosen_ans)
+            ):
+                adj_res = self.runner.generate(
+                    raw_rgb,
+                    ADJACENT_UNIT_CHECK_PROMPT_TEMPLATE.format(candidate=chosen_ans),
+                    max_new_tokens=64,
+                    prompt_tag="adjacent_unit_check",
+                )
+                passes += 1
+                adj_note = adj_res.text.strip()
+                adj_unit_hit = detects_adjacent_non_english_unit(adj_note)
+                trace.append(f"unit_check:{'flagged' if adj_unit_hit else 'clear'}")
+
+            if irisk["indic_adjacent_to_number"] or adj_unit_hit:
+                snippet = f" ({adj_note[:60]})" if adj_note and adj_unit_hit else ""
                 qa_rules.append(
                     ValidationResult(
                         "indic_unit_guard",
                         "docvqa_answer",
                         False,
-                        "Indic script adjacent to numeric value; verify unit manually (e.g., paisa vs rupee).",
+                        f"Non-English/Indic unit label detected near numeric value{snippet}; verify unit manually (e.g., paisa vs rupee).",
                     )
                 )
                 trace.append("indic_risk:near_number")
