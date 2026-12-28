@@ -85,4 +85,4 @@ python app.py --backend mock          # Local CPU UI preview
 - **DocVQA:** `lmms-lab/DocVQA` — **Apache 2.0** (evaluation only, never training).
 - **FUNSD:** `nielsr/funsd` — **Non-commercial / research use only** (evaluation only; absolute score caveat disclosed in [`WRITEUP.md`](WRITEUP.md)).
 - **Court Orders (optional):** AWS Open Data `indian-supreme-court-judgments`. **No real Aadhaar, PAN, bank, or medical records used.**
-- **Full write-up & failure audit:** [`WRITEUP.md`](WRITEUP.md) · [`docs/FAILURE_AUDIT.md`](docs/FAILURE_AUDIT.md).
+- **Full write-up & failure audit:** [`WRITEUP.md`](WRITEUP.md) · [`docs/FAILURE_AUDIT.md`](docs/FAILURE_AUDIT.md) · [`docs/Patram1.5_Bug_Report.pdf`](docs/Patram1.5_Bug_Report.pdf) *(visual 2-page evidence appendix)*.
