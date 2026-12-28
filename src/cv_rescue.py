@@ -90,6 +90,30 @@ def estimate_stamp_ratio(bgr: np.ndarray, sat_min: int = 70) -> float:
     return float(np.mean(stamp_mask))
 
 
+def estimate_colored_ink_share(bgr: np.ndarray, sat_min: int = 65) -> float:
+    """Share of paper-relative ink that is red/blue/purple rather than dark neutral text.
+
+    A rubber stamp overlapping black printed text has low-to-moderate share (~0.05-0.48),
+    whereas single-color red/blue-printed tickets/forms (e.g., TNSTC) are ~0.75-1.00.
+    Uses local median background (>135) so dark outer scan borders never skew the ratio.
+    """
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    hue, sat, val = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    bg = cv2.medianBlur(gray, 31)
+    on_paper = bg > 135
+    if int(np.sum(on_paper)) < 100:
+        return 1.0
+    is_red = ((hue <= 14) | (hue >= 162)) & (sat >= sat_min) & (val > 40)
+    is_blue = (hue >= 90) & (hue <= 155) & (sat >= sat_min) & (val > 40)
+    colored_ink = (is_red | is_blue) & on_paper
+    dark_neutral_ink = (sat < 55) & ((bg.astype(np.int16) - gray.astype(np.int16)) > 45) & on_paper
+    total_ink = int(np.sum(colored_ink)) + int(np.sum(dark_neutral_ink))
+    if total_ink == 0:
+        return 0.0
+    return float(np.sum(colored_ink)) / float(total_ink)
+
+
 def assess_quality(
     img: Image.Image,
     blur_threshold: float = 120.0,
@@ -97,6 +121,8 @@ def assess_quality(
     contrast_threshold: float = 15.0,
     stamp_sat_min: int = 70,
     stamp_ratio_trigger: float = 0.008,
+    stamp_ratio_max: float = 0.18,
+    stamp_ink_share_max: float = 0.60,
 ) -> ImageQualityReport:
     bgr = pil_to_bgr(img)
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
@@ -104,6 +130,11 @@ def assess_quality(
     skew_angle = estimate_skew_angle(gray)
     contrast_std = float(np.std(gray))
     stamp_ratio = estimate_stamp_ratio(bgr, sat_min=stamp_sat_min)
+    is_probable_stamp = stamp_ratio_trigger <= stamp_ratio <= stamp_ratio_max
+    if is_probable_stamp:
+        # Guard: never classify full-page colored-print tickets/stationery as a rubber stamp
+        colored_share = estimate_colored_ink_share(bgr, sat_min=max(stamp_sat_min - 5, 45))
+        is_probable_stamp = colored_share <= stamp_ink_share_max
     return ImageQualityReport(
         width=bgr.shape[1],
         height=bgr.shape[0],
@@ -114,7 +145,7 @@ def assess_quality(
         is_blurry=blur_score < blur_threshold,
         is_skewed=abs(skew_angle) >= skew_threshold,
         is_low_contrast=contrast_std < contrast_threshold,
-        has_heavy_stamp=stamp_ratio >= stamp_ratio_trigger,
+        has_heavy_stamp=is_probable_stamp,
     )
 
 
@@ -166,6 +197,8 @@ def rescue_image(
         contrast_threshold=cfg.get("contrast_std_threshold", 15.0),
         stamp_sat_min=cfg.get("stamp_saturation_min", 70),
         stamp_ratio_trigger=cfg.get("stamp_area_ratio_trigger", 0.008),
+        stamp_ratio_max=cfg.get("stamp_area_ratio_max", 0.18),
+        stamp_ink_share_max=cfg.get("stamp_ink_share_max", 0.60),
     )
 
     bgr = pil_to_bgr(img)

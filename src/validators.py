@@ -91,6 +91,7 @@ ABSTAIN_TOKENS = {
     "not available",
     "missing",
     "none",
+    "null",
 }
 
 
